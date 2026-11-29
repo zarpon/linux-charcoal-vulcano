@@ -20,7 +20,7 @@ CANONICAL_DIFF = '''diff --git a/tools/lib/bpf/elf.c b/tools/lib/bpf/elf.c
 @@ -28,6 +28,9 @@ int elf_open(const char *binary_path, struct elf_fd *elf_fd)
  \tint fd, ret;
  \tElf *elf;
- 
+\x20
 +\telf_fd->elf = NULL;
 +\telf_fd->fd = -1;
 +
