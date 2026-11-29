@@ -87,6 +87,28 @@ def apply_checked(tree: Path, patch: Path) -> tuple[bool, str]:
     return True, ""
 
 
+def verify_cast_applied(root: Path, tree: Path, source: Path, prepared: Path) -> None:
+    """Require the CAST integration check after every successful application."""
+    verified = subprocess.run([
+        sys.executable, str(root / "automation/port-lru-cast-latest.py"),
+        "--verify-applied", str(source), str(prepared), str(tree),
+    ], check=False, text=True, capture_output=True)
+    if verified.returncode:
+        detail = verified.stderr.strip() or verified.stdout.strip()
+        raise ApplyError(f"lru_cast: CAST integration verification failed: {detail}")
+
+
+def cast_local_upstream(root: Path, expected_sha: str) -> Path:
+    """A local CAST port must still be verified against its full upstream bytes."""
+    for candidate in sorted((root / "patches/upstream").glob("*.patch")):
+        if candidate.is_file() and sha256(candidate) == expected_sha:
+            return candidate
+    raise ApplyError(
+        "lru_cast: full upstream source matching the local-port lock is missing; "
+        "materialize it in patches/upstream before applying the port"
+    )
+
+
 def bt_ssp_semantics_present(tree: Path) -> bool:
     """Recognize the modern equivalent of the legacy Gentoo Bluetooth fix.
 
@@ -261,6 +283,7 @@ def apply_adaptive_port(
             applied, details = apply_checked(tree, output)
             if not applied:
                 raise ApplyError(f"{name}: adapted CAST patch does not apply: {details}")
+            verify_cast_applied(root, tree, patch, output)
         return
     if adapter != "poc-selector-valve":
         raise ApplyError(f"{name}: unsupported adaptive port adapter {adapter!r}")
@@ -323,9 +346,15 @@ def apply_component(root: Path, tree: Path, patch: Path, target: str) -> str:
         require_local_port_lineage(
             name, spec, upstream, upstream.get("sha256"), kernel_version
         )
+        cast_source = (
+            cast_local_upstream(root, str(upstream["sha256"]))
+            if name == "lru_cast" else None
+        )
         applied, details = apply_checked(tree, patch)
         if not applied:
             raise ApplyError(f"{name}: reviewed local port does not apply: {details}")
+        if cast_source is not None:
+            verify_cast_applied(root, tree, cast_source, patch)
         return "local-port"
 
     if origin == "adaptive-port":
@@ -338,6 +367,8 @@ def apply_component(root: Path, tree: Path, patch: Path, target: str) -> str:
 
     applied, details = apply_checked(tree, patch)
     if applied:
+        if name == "lru_cast":
+            verify_cast_applied(root, tree, patch, patch)
         return "upstream-native" if origin == "upstream-native" else "upstream"
 
     if name == "bt_ssp" and bt_ssp_semantics_present(tree):
@@ -360,6 +391,8 @@ def apply_component(root: Path, tree: Path, patch: Path, target: str) -> str:
                 f"{name}: native patch does not apply ({details}); reviewed fallback also "
                 f"does not apply ({port_details})"
             )
+        if name == "lru_cast":
+            verify_cast_applied(root, tree, patch, fallback_patch)
         return "local-port-fallback"
     if fallback["kind"] == "adaptive-port":
         apply_adaptive_port(root, tree, patch, name, str(fallback["adapter"]))
