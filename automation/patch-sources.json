@@ -193,12 +193,13 @@
       "name": "libbpf_uninitialized",
       "kind": "http_patch",
       "target": "latest-libbpf-uninitialized.patch",
-      "source_regex": "https://dev\\.gentoo\\.org/~alicef/genpatches/trunk/[^/]+/2990_libbpf-v2-workaround-Wmaybe-uninitialized-false-pos\\.patch",
-      "repository": "lore.kernel.org/bpf",
-      "path": "8f5c3b173e4cb216322ae19ade2766940c6fbebb.1723224401.git.sam@gentoo.org",
-      "commit": "8f5c3b173e4cb216322ae19ade2766940c6fbebb.1723224401.git.sam@gentoo.org",
+      "source_regex": "https://github\\.com/torvalds/linux/commit/fab45b962749184e1a1a57c7c583782b78fad539\\.patch",
+      "repository": "torvalds/linux",
+      "path": "tools/lib/bpf/elf.c",
+      "commit": "fab45b962749184e1a1a57c7c583782b78fad539",
+      "project_version": "v4",
       "urls": [
-        "https://lore.kernel.org/bpf/8f5c3b173e4cb216322ae19ade2766940c6fbebb.1723224401.git.sam@gentoo.org/raw"
+        "https://github.com/torvalds/linux/commit/fab45b962749184e1a1a57c7c583782b78fad539.patch"
       ]
     },
     {

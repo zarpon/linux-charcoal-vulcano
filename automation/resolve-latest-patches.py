@@ -717,6 +717,8 @@ def resolve_http_component(
                 "url": url,
                 "selection": "first-valid",
             }
+            if spec.get("project_version"):
+                upstream["project_version"] = str(spec["project_version"])
             local_port = spec.get("local_port")
             if local_port:
                 path = root / str(local_port)
