@@ -46,6 +46,19 @@ def source_lines(text: str) -> list[str]:
 
 
 class PatchSourcePolicyTests(unittest.TestCase):
+    def test_libbpf_tracks_the_integrated_v4_without_a_v2_fallback(self) -> None:
+        item = next(item for item in components() if item["name"] == "libbpf_uninitialized")
+        commit = "fab45b962749184e1a1a57c7c583782b78fad539"
+        self.assertEqual(item["commit"], commit)
+        self.assertEqual(item["project_version"], "v4")
+        self.assertEqual(item["urls"], [f"https://github.com/torvalds/linux/commit/{commit}.patch"])
+        branch = PKGBUILD.split('elif [[ $src == latest-libbpf-uninitialized.patch ]]; then', 1)[1].split('\n    else', 1)[0]
+        self.assertIn('automation/apply-libbpf-upstream-fix.py', branch)
+        self.assertIn('--lock "$startdir/logs/patch-lock.json"', branch)
+        self.assertIn('--result "$startdir/logs/libbpf-upstream-result.json"', branch)
+        self.assertNotIn('patch -Np1', branch)
+        self.assertNotIn('fix-libbpf-clang-warning.py', PKGBUILD)
+
     def test_removed_ath11k_download_is_not_resolved_or_applied(self) -> None:
         self.assertNotIn("ath11k_disable_key", {item["name"] for item in components()})
         self.assertNotIn("latest-ath11k-disable-key.patch", source_lines(PKGBUILD))

@@ -274,6 +274,19 @@ class LocalPortTrackingTests(unittest.TestCase):
 
 
 class MailboxLocalPortTests(unittest.TestCase):
+    def test_fixed_http_revision_is_recorded_without_changing_patch_bytes(self) -> None:
+        spec = {
+            "name": "libbpf_uninitialized", "kind": "http_patch",
+            "repository": "torvalds/linux", "path": "tools/lib/bpf/elf.c",
+            "commit": "fab45b962749184e1a1a57c7c583782b78fad539",
+            "project_version": "v4", "urls": ["https://example.invalid/v4.patch"],
+        }
+        with mock.patch.object(MODULE, "request_bytes", return_value=PATCH):
+            selected = MODULE.resolve_http_component(spec, "7.2.7", None, ROOT)
+        self.assertEqual(selected["project_version"], "v4")
+        self.assertEqual(selected["commit"], spec["commit"])
+        self.assertEqual(selected["content_bytes"], PATCH)
+
     @staticmethod
     def spec(upstream_sha: str) -> dict[str, object]:
         return {

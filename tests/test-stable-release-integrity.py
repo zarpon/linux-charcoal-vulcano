@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import copy
 import re
 import subprocess
 import sys
@@ -94,6 +95,40 @@ class IntegrityTests(unittest.TestCase):
         self.assertNotIn('Commit upstream: `repository-local`', result)
         self.assertIn('SHA256 original antes do porte: `' + 'c' * 64 + '`', result)
         self.assertIn('Revisão global mais recente: `1.3`', result)
+
+    def test_notes_require_libbpf_source_proof_and_distinguish_integrated_fix(self):
+        spec = importlib.util.spec_from_file_location('release_notes', ROOT / 'automation/generate-release-notes.py')
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        component = {
+            'origin': 'upstream-fixed', 'selection': 'first-valid',
+            'commit': notes.LIBBPF_UPSTREAM_COMMIT, 'project_version': 'v4',
+            'sha256': 'a' * 64,
+            'application': {
+                'status': 'already-integrated', 'upstream_commit': notes.LIBBPF_UPSTREAM_COMMIT,
+                'kernel_commit': 'c' * 40, 'patch_sha256': 'a' * 64,
+                'source_sha256_before': 'b' * 64,
+                'verified_files': {'tools/lib/bpf/elf.c': 'b' * 64},
+            },
+        }
+        result = '\n'.join(notes.format_components({'libbpf_uninitialized': component}, 'c' * 40))
+        self.assertIn('`v4`', result)
+        self.assertIn('already-integrated', result)
+        self.assertIn('preservada byte a byte', result)
+        self.assertIn('`' + 'b' * 64 + '`', result)
+        invalid = [
+            {'status': 'selected'}, {'upstream_commit': 'd' * 40},
+            {'kernel_commit': 'd' * 40}, {'patch_sha256': 'd' * 64},
+            {'verified_files': {}}, {'source_sha256_before': 'd' * 64},
+        ]
+        for change in invalid:
+            altered = copy.deepcopy(component)
+            altered['application'].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                notes.format_components({'libbpf_uninitialized': altered}, 'c' * 40)
+        component.pop('application')
+        with self.assertRaises(ValueError):
+            notes.format_components({'libbpf_uninitialized': component}, 'c' * 40)
 
 
 if __name__ == '__main__':

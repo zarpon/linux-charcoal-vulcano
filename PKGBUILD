@@ -254,9 +254,10 @@ prepare() {
         "../$src" drivers/cpufreq/Kconfig.x86
       git diff --check -- drivers/cpufreq/Kconfig.x86
     elif [[ $src == latest-libbpf-uninitialized.patch ]]; then
-      patch -Np1 < "../$src"
-      python3 "$startdir/automation/fix-libbpf-clang-warning.py" \
-        tools/lib/bpf/elf.c
+      python3 "$startdir/automation/apply-libbpf-upstream-fix.py" \
+        --source-dir "$PWD" --patch "../$src" \
+        --lock "$startdir/logs/patch-lock.json" \
+        --result "$startdir/logs/libbpf-upstream-result.json"
     else
       patch -Np1 < "../$src"
     fi
