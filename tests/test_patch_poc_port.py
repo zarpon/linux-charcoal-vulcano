@@ -331,11 +331,56 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
         self.assertEqual(adapted.count("poc_sync_wakee_waits(rq, curr, p, wake_flags)"), 1)
         self.assertIn("poc_idle_committed", adapted)
         for bad in (
-            upstream.replace("v3.0.1", "v3.0.2", 1),
+            upstream.replace("v3.0.1", "v3.0.3", 1),
             upstream.replace("+\tu16\t\t\t\thist;", "+\tu32\t\t\t\thist;", 1),
         ):
             with self.assertRaises(module.PortError):
                 module.adapt_patch(bad)
+
+
+    def test_v302_accepts_reviewed_task_only_sync_hook(self) -> None:
+        # Upstream 3.0.2 retains the full 3.0.x POC layout but replaces
+        # poc_sync_note_sleep(rq, p) with poc_sync_note_sleep(p).
+        subject = "Subject: [PATCH] 7.2-rc1-poc-selector-v3.0.2\n"
+        fair = (
+            module.FAIR_SECTION_HEADER
+            + "--- a/kernel/sched/fair.c\n+++ b/kernel/sched/fair.c\n"
+            + "@@ -9781,6 +9884,10 @@ static void wakeup_preempt_fair\n"
+            + module.V300_NATIVE_WAKEUP_PREFIX
+            + module.V300_WAKEE_WAITS_ADDITIONS
+            + module.patch_context(module.V300_WAKEUP_SUFFIX)
+        )
+        sched = (
+            module.SECTION_HEADER
+            + "--- a/kernel/sched/sched.h\n+++ b/kernel/sched/sched.h\n"
+            + "@@ -1177,6 +1177,11 @@ struct rq {\n"
+            + " \tcall_single_data_t\tnohz_csd;\n"
+            + " #endif /* CONFIG_NO_HZ_COMMON */\n"
+            + " \n"
+            + module.CURRENT_ADDITIONS
+            + "+\n"
+            + " #ifdef CONFIG_UCLAMP_TASK\n"
+            + " \tstruct uclamp_rq\tuclamp[UCLAMP_CNT];\n"
+        )
+        markers = tuple(
+            module.V302_SLEEP_MARKER if marker == module.V300_SLEEP_MARKER else marker
+            for marker in module.V300_REQUIRED[1:]
+        )
+        patch = subject + fair + sched + "diff --git a/kernel/sched/core.c b/kernel/sched/core.c\n" + "\n".join(markers) + "\n"
+        self.assertEqual(module.adapt_patch(patch), patch)
+        bore_source = module.V300_BORE_WAKEUP_PREFIX + module.V300_WAKEUP_SUFFIX
+        adapted = module.adapt_patch(patch, fair_source=bore_source)
+        self.assertIn(module.patch_context(module.V300_BORE_WAKEUP_PREFIX), adapted)
+        self.assertEqual(adapted.count("poc_sync_wakee_waits(rq, curr, p, wake_flags)"), 1)
+        for corrupted in (
+            patch.replace("v3.0.2", "v3.0.3", 1),
+            patch.replace(module.V302_SLEEP_MARKER, module.V300_SLEEP_MARKER, 1),
+            patch + module.V300_SLEEP_MARKER + "\n",
+            patch.replace("+\tu16\t\t\t\thist;", "+\tu32\t\t\t\thist;", 1),
+        ):
+            with self.subTest(corrupted=corrupted[:85]):
+                with self.assertRaises(module.PortError):
+                    module.adapt_patch(corrupted)
 
 
 if __name__ == "__main__":
