@@ -89,7 +89,14 @@ V300_REQUIRED = (
 V300_SUPPORTED_SUBJECTS = (
     V300_REQUIRED[0],
     "Subject: [PATCH] 7.2-rc1-poc-selector-v3.0.1",
+    "Subject: [PATCH] 7.2-rc1-poc-selector-v3.0.2",
 )
+
+# POC v3.0.2 moves the sleep observer from rq-aware to task-only, while
+# retaining the reviewed wakeup overlap and the rest of the 3.0.x layout.
+# Do not claim equivalence: record and verify the exact revision-specific hunk.
+V302_SLEEP_MARKER = "+\t\tpoc_sync_note_sleep(p);"
+V300_SLEEP_MARKER = V300_REQUIRED[-2]
 
 BORE_TASK_STRUCT_ANCHOR = (
     "#endif /* CONFIG_SCHED_BORE */\n"
@@ -288,19 +295,25 @@ def reviewed_idle_sibling_hunk(text):
     return candidate
 
 def validate_v300_shape(text):
-    # 3.0.1 retains the reviewed 3.0.0 native scheduler shape.
-    # Unknown versions or changed markers must fail closed.
-    subject_count = sum(text.count(subject) for subject in V300_SUPPORTED_SUBJECTS)
-    missing = [item for item in V300_REQUIRED[1:] if text.count(item) != 1]
-    if subject_count != 1:
-        missing.append("reviewed POC 3.0.0/3.0.1 subject")
+    # The exact native POC 3.0.2 source keeps the reviewed BORE wakeup
+    # overlap but changes the sleep hook to poc_sync_note_sleep(p).
+    # Compare against the revision-specific markers; fail closed otherwise.
+    subjects = [subject for subject in V300_SUPPORTED_SUBJECTS if text.count(subject) == 1]
+    missing = [item for item in V300_REQUIRED[1:] if item != V300_SLEEP_MARKER and text.count(item) != 1]
+    if len(subjects) != 1:
+        missing.append("unique reviewed native POC 3.0.x subject")
+    else:
+        expected_sleep = V302_SLEEP_MARKER if subjects[0].endswith("v3.0.2") else V300_SLEEP_MARKER
+        unexpected_sleep = V300_SLEEP_MARKER if expected_sleep == V302_SLEEP_MARKER else V302_SLEEP_MARKER
+        if text.count(expected_sleep) != 1 or unexpected_sleep in text:
+            missing.append("revision-specific POC sync sleep hook")
     if missing:
         raise PortError(
-            "native 7.2 POC 3.0.0 shape changed: "
-            f"{len(missing)} required markers missing or non-unique"
+            "native 7.2 POC 3.0.x shape changed: "
+            f"{len(missing)} required markers missing, mixed or non-unique"
         )
-    if "+\tbool\t\t\t\tnopreempt;" in text or "+\t\tpoc_sync_note_sleep(p);" in text:
-        raise PortError("old POC sync layout is mixed into native POC 3.0.0")
+    if "+\tbool\t\t\t\tnopreempt;" in text:
+        raise PortError("obsolete POC sync layout is mixed into native POC 3.0.x")
 
 
 def native_patch_applies(tree_root, patch_path):
