@@ -47,6 +47,24 @@ def main():
             if actual != expected:
                 raise SystemExit(f"Resolved tool changed after fetching: {name}")
 
+    kernel = args.kernel_dir.resolve() if args.kernel_dir is not None else None
+    modern = False
+    if kernel is not None:
+        abi = (kernel / "nap.c").read_text() if (kernel / "nap.c").is_file() else ""
+        modern_source = kernel / "nap-state-v7.inc"
+        modern = (
+            '#include "nap-state-v7.inc"' in abi and "nap_state_apply(d, ops, dev->cpu)" in abi
+            and modern_source.is_file()
+            and all(token in modern_source.read_text()
+                    for token in ('"NAPMOD07"', '"NAPRST07"', '"nap-model-state"'))
+        )
+        if not modern:
+            for name in ("nap.c", "nap_dims.h", "nap_weights.h"):
+                if not (kernel / name).is_file():
+                    raise SystemExit(f"NAP persistence requires the 0.6+ weight ABI: missing {kernel / name}")
+            if "NAPWGT01" not in abi or "weights_cpu" not in abi:
+                raise SystemExit("NAP kernel patch lacks the weight import/export ABI")
+
     # Preserve new upstream libraries and relative imports, not just the file
     # list known when the integration was first written.
     library = args.destdir / "usr/lib/nap/tools"
@@ -58,6 +76,10 @@ def main():
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source(str(relative)), destination)
     (library / "napctl").chmod(0o755)
+    if modern:
+        (library / "napctl").rename(library / "napctl-legacy")
+        shutil.copyfile(source("napctl-v7"), library / "napctl")
+        (library / "napctl").chmod(0o755)
     command = args.destdir / "usr/bin/napctl"
     command.parent.mkdir(parents=True, exist_ok=True)
     command.unlink(missing_ok=True)
@@ -67,6 +89,14 @@ def main():
         path = args.destdir / destination
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source(name), path)
+        if modern and name.startswith("nap-state") and "/systemd/" in destination:
+            unit = path.read_text()
+            condition = "ConditionPathExists=/sys/devices/system/cpu/nap/weights"
+            if unit.count(condition) != 1:
+                raise SystemExit(f"Unexpected NAP persistence service contract in {name}")
+            path.write_text(unit.replace(condition,
+                "ConditionPathExists=|/dev/nap-model-state\n"
+                "ConditionPathExists=|/sys/devices/system/cpu/nap/weights"))
         path.chmod(mode)
     for upstream in manifest["sha256"]:
         relative = Path(upstream).relative_to("tools")
@@ -76,14 +106,14 @@ def main():
             shutil.copy2(source(str(relative)), path)
 
     viewer = args.destdir / "usr/share/nap/napviz.html"
-    if args.kernel_dir is not None:
-        kernel = args.kernel_dir.resolve()
-        for name in ("nap.c", "nap_dims.h", "nap_weights.h"):
-            if not (kernel / name).is_file():
-                raise SystemExit(f"NAP persistence requires the 0.6+ weight ABI: missing {kernel / name}")
-        abi = (kernel / "nap.c").read_text()
-        if "NAPWGT01" not in abi or "weights_cpu" not in abi:
-            raise SystemExit("NAP kernel patch lacks the weight import/export ABI")
+    if modern:
+        html = source("napviz-v7.html").read_text()
+        marker = "/* NAPV7_CORE */"
+        if html.count(marker) != 1:
+            raise SystemExit("Invalid NAP 0.7 viewer template")
+        viewer.write_text(html.replace(marker, source("napviz-v7.js").read_text()))
+        shutil.copyfile(source("napviz.html"), viewer.with_name("napviz-legacy.html"))
+    elif kernel is not None:
         subprocess.run([sys.executable, str(source("napviz/build.py")), str(kernel), str(viewer)], check=True)
     else:
         shutil.copyfile(source("napviz.html"), viewer)

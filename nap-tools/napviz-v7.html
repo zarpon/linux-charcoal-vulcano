@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>NAP 0.7 — learned corrections</title>
+<style>
+body{font:16px system-ui;background:#101923;color:#e5edf5;max-width:900px;margin:40px auto;padding:0 18px}main{background:#182634;padding:24px;border-radius:12px}label{display:block;margin:.8rem 0}textarea,input,select{font:inherit}textarea{width:98%;background:#101923;color:#e5edf5;border:1px solid #789;min-height:4rem}svg{width:100%;background:#101923;border-radius:9px}a{color:#9fe9d1}p{line-height:1.5}#status{color:#f6ce9f}
+</style>
+<h1>NAP 0.7 · Model viewer</h1>
+<p>Inspect the neural and linear corrections trained on each CPU. This graph shows hazard multipliers, not the governor’s final idle-state decision, which also depends on timing and calibration tables.</p>
+<main><label>Compare a model from <code>napctl export</code> <input type="file" id="file"></label>
+<label>CPU <select id="cpu"><option value="-1">Default (untrained)</option></select></label>
+<label>Correction <select id="mode"><option value="nn">Neural (16→16→32)</option><option value="linear">Linear (16→32)</option></select></label>
+<label>16 normalized features, in kernel order <textarea id="features">0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0</textarea></label>
+<svg id="plot" viewBox="0 0 800 280" role="img" aria-label="Correction multipliers by age bin, logarithmic scale"></svg>
+<p id="status" role="status"></p></main>
+<p>First 16 buckets: device interrupts. Last 16: remote wakeups. The horizontal line is multiplier 1; the dotted curve is the untrained model. <a href="napviz-legacy.html">Open the NAP 0.6 viewer</a>.</p>
+<script>/* NAPV7_CORE */</script>
+<script>
+const by=id=>document.getElementById(id);let models=[];
+function draw(){
+  const x=by("features").value.trim().split(/[\s,]+/).map(Number), selected=+by("cpu").value;
+  const mode=by("mode").value, baseline=defaultModel(selected<0?0:models[selected][0]??0), weights=selected<0?baseline:models[selected][1];
+  try{
+    const p=forward(weights,x,mode), q=forward(baseline,x,mode);
+    const points=a=>a.map((v,i)=>[30+i*24,140-13*Math.log(v)].join(",")).join(" ");
+    by("plot").innerHTML='<path d="M30 140H775 M402 25V254" stroke="#546674" fill="none"/>'+
+      '<polyline points="'+points(q)+'" fill="none" stroke="#f6ce9f" stroke-width="2" stroke-dasharray="5 5"/>'+
+      '<polyline points="'+points(p)+'" fill="none" stroke="#77e7bd" stroke-width="2.5"/>';
+    by("status").textContent="Observed correction range: "+Math.min(...p).toPrecision(4)+"× to "+Math.max(...p).toPrecision(4)+"×";
+  }catch(e){by("status").textContent=e.message;}
+}
+by("file").onchange=async()=>{try{
+ const file=by("file").files[0];if(!file)return;if(file.size>45e6)throw Error("Input exceeds size limit");
+ const next=await decode(new Uint8Array(await file.arrayBuffer()));models=next;
+ by("cpu").replaceChildren(new Option("Default (untrained)","-1"),...models.map(([c],i)=>new Option(c==null?"Imported record":"CPU "+c,String(i))));by("cpu").value="0";draw();
+}catch(e){by("status").textContent=e.message;}};
+for(const id of ["cpu","mode","features"])by(id).addEventListener("input",draw);draw();
+</script></html>
