@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import re
+import runpy
 import sys
 import unittest
 from pathlib import Path
@@ -38,6 +40,28 @@ class StableTrackingTests(unittest.TestCase):
                 # No family or reviewed port may disappear during a series transition.
                 self.assertEqual(set(overrides['components']), set(policy['components']))
                 self.assertEqual(overrides['components']['zram_ir']['local_port'], policy['components']['zram_ir']['local_port'])
+
+    def test_stable_nofrl_flavor_is_preserved_in_package_tag_and_lock(self):
+        manifest, _, record = MODULE.prepare(
+            metadata('3.9.8'), 'linux-neptune-72 7.2.15.valve1nofrl-1\n',
+            {}, {})
+        tag = '7.2.15-valve1nofrl'
+        self.assertEqual(record['tag'], tag)
+        self.assertEqual(record['package']['filename'],
+                         'linux-neptune-72-7.2.15.valve1nofrl-1.src.tar.gz')
+        self.assertEqual(manifest['kernel_source']['preferred_tag'], tag)
+        self.assertEqual(re.fullmatch(manifest['kernel_source']['tag_regex'], tag)['version'],
+                         '7.2.15')
+        check = runpy.run_path(str(ROOT / 'automation/validate-patch-lock.py'))
+        entry = {'tag': tag, 'version': '7.2.15', 'commit': 'f' * 40}
+        check['validate_kernel'](manifest, {'kernel': entry})
+        with self.assertRaisesRegex(check['ValidationError'], 'exact Valve package tag'):
+            check['validate_kernel'](manifest, {'kernel': dict(entry, tag='7.2.15-valve1')})
+
+    def test_unknown_suffixes_are_not_interpreted_as_stable_flavors(self):
+        for suffix in ('nofrlbeta1', 'beta1', 'rc1', 'nofrl/elsewhere', 'foobar'):
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                MODULE.kernel_package(f'linux-neptune-72 7.2.15.valve1{suffix}-1')
 
     def test_never_uses_preview_as_stable(self):
         for branch in ('main', 'beta', 'preview'):

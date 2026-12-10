@@ -52,6 +52,9 @@ def validate_kernel(manifest: dict[str, Any], lock: dict[str, Any]) -> None:
     if not match or match.group("version") != version or "-rc" in tag.lower():
         raise ValidationError("kernel lock does not match the Valve tag policy")
 
+    preferred = source.get("preferred_tag")
+    if preferred and tag != preferred:
+        raise ValidationError("kernel lock differs from the exact Valve package tag")
     required = source.get("version")
     series = source.get("series")
     if required and version != str(required):
