@@ -104,6 +104,7 @@ def checked_asset(asset, expected, tag):
         raise SystemExit(f"Refusing asset outside {repository} release {tag}: {url}")
     return url
 
+# Keep Valve revisions in sync with VALVE_STABLE_REVISION in prepare-steamos-stable.py.
 selected = None
 for release in releases:
     if not isinstance(release, dict):
@@ -111,7 +112,7 @@ for release in releases:
     tag = release.get("tag_name")
     if release.get("draft") is not False or release.get("prerelease") is not False:
         continue
-    if isinstance(tag, str) and re.fullmatch(re.escape(tag_prefix) + r"[0-9]+\.[0-9]+\.[0-9]+\.valve[0-9.]+\.cc[0-9]+-r[0-9]+", tag):
+    if isinstance(tag, str) and re.fullmatch(re.escape(tag_prefix) + r"[0-9]+\.[0-9]+\.[0-9]+\.valve[0-9]+(?:nofrl|(?:\.[0-9]+)*)\.cc[0-9]+-r[0-9]+", tag):
         if tuple(map(int, tag[len(tag_prefix):].split('.')[:2])) < (7, 2):
             continue
         selected = release

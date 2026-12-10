@@ -64,7 +64,7 @@ class InstallerReleasePolicyTests(unittest.TestCase):
         cls.selector = embedded_selector()
         compile(cls.selector, "installer-release-selector", "exec")
 
-    def run_selector(self, releases: list[dict[str, object]]) -> subprocess.CompletedProcess[str]:
+    def run_selector(self, releases: dict[str, object] | list[dict[str, object]]) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as directory:
             release_file = Path(directory) / "releases.json"
             release_file.write_text(json.dumps(releases), encoding="utf-8")
@@ -89,6 +89,33 @@ class InstallerReleasePolicyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines()[0], "charcoal-7.2.7.valve2.cc1-r1")
 
+    def test_selects_published_valve_nofrl_release(self):
+        tag = "charcoal-7.2.15.valve1nofrl.cc2-r1082"
+        archive = "linux-charcoal-72-7.2.15.valve1nofrl.cc2-r1082.zip"
+        record = release(tag, prerelease=False)
+        record["assets"][0] = {
+            "name": archive,
+            "browser_download_url": f"{DOWNLOAD_PREFIX}{tag}/{archive}",
+        }
+        result = self.run_selector(record)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            tag, archive, f"{DOWNLOAD_PREFIX}{tag}/{archive}",
+            "RELEASE-ZIP-SHA256SUM", f"{DOWNLOAD_PREFIX}{tag}/RELEASE-ZIP-SHA256SUM",
+        ])
+
+    def test_accepts_dotted_valve_revisions(self):
+        tag = "charcoal-7.2.15.valve1.2.cc2-r1082"
+        result = self.run_selector(release(tag, prerelease=False))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_refuses_unrecognized_or_malformed_valve_revisions(self):
+        for revision in ("1preview", "1nofrl.2", ".1", "1..2", "1."):
+            with self.subTest(revision=revision):
+                tag = f"charcoal-7.2.15.valve{revision}.cc2-r1082"
+                result = self.run_selector(release(tag, prerelease=False))
+                self.assertNotEqual(result.returncode, 0)
+
     def test_accepts_future_stable_kernel_series(self):
         for kernel in ('7.3.1', '8.0.1'):
             tag = f'charcoal-{kernel}.valve1.cc1-r1004'
@@ -100,6 +127,8 @@ class InstallerReleasePolicyTests(unittest.TestCase):
         cases = [
             release("charcoal-7.2-preview-7.2.7-r1", prerelease=True),
             release("charcoal-7.2.7-r1", prerelease=True),
+            release("charcoal-7.2.15.valve1nofrl.cc2-r1082", prerelease=True),
+            release("charcoal-7.2.15.valve1nofrl.cc2-r1082", prerelease=False, draft=True),
             release("charcoal-7.2.7-r1", prerelease=False, draft=True),
             release("charcoal-7.2-preview-7.2.7-r1", prerelease=False),
             release("charcoal-6.18.53.valve1.cc1-r1", prerelease=False),
