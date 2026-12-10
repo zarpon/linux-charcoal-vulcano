@@ -8,7 +8,7 @@
   "run_attempt": 1,
   "run_id": 48523992228,
   "run_number": 1082,
-  "status": "queued",
-  "updated_at": "2026-12-10T10:20:38Z",
+  "status": "in_progress",
+  "updated_at": "2026-12-10T10:20:41Z",
   "workflow": "Build latest SteamOS Charcoal kernel"
 }
