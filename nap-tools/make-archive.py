@@ -17,7 +17,7 @@ def main():
                     info = archive.gettarinfo(str(path), "nap-tools/" + str(path.relative_to(root)))
                     info.uid = info.gid = info.mtime = 0
                     info.uname = info.gname = "root"
-                    info.mode = 0o755 if path.name in {"napctl", "configure-services"} else 0o644
+                    info.mode = 0o755 if path.name in {"napctl", "napctl-v7", "configure-services"} else 0o644
                     with path.open("rb") as stream:
                         archive.addfile(info, stream)
     print(target)

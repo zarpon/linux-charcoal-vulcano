@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import runpy
+from unittest.mock import patch
 import subprocess
 import sys
 import tempfile
@@ -28,7 +30,69 @@ static struct bin_attribute *nap_bin_attrs[] = {
 """
 
 
+NAP_070 = """static u32 nap_irqs(void)
+{
+    return (u32)this_cpu_read(kstat.irqs_sum);
+}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
+#define NAP_BIN_CONST const
+#else
+#define NAP_BIN_CONST
+#endif
+""" + "".join(
+    f"static ssize_t {name}(struct file *f, struct kobject *kobj,\n"
+    "    NAP_BIN_CONST struct bin_attribute *a, char *buf,\n"
+    "    loff_t off, size_t count)\n{\n    return 0;\n}\n"
+    for name in ("tables_read", "tables_write", "latency_read")
+) + """static NAP_BIN_CONST struct bin_attribute bin_attr_tables =
+    __BIN_ATTR(tables, 0600, tables_read, tables_write, NAP_LK * NAP_TAB_BYTES);
+static NAP_BIN_CONST struct bin_attribute bin_attr_latency =
+    __BIN_ATTR(latency, 0444, latency_read, NULL, 0);
+static NAP_BIN_CONST struct bin_attribute *NAP_BIN_CONST nap_bin_attrs[] = {
+    &bin_attr_tables,
+    &bin_attr_latency,
+    NULL,
+};
+static const struct attribute_group nap_attr_group = {
+    .attrs = nap_attrs,
+    .bin_attrs = nap_bin_attrs,
+};
+"""
+
+
 class NapKernelApiTests(unittest.TestCase):
+    def test_accepts_native_nap_070_without_rewriting_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "nap.c"
+            raw = NAP_070.encode()
+            source.write_bytes(raw)
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(source)], check=True, capture_output=True
+            )
+            self.assertIn(b"changed=False", result.stdout)
+            self.assertEqual(raw, source.read_bytes())
+
+    def test_rejects_incomplete_nap_070_contracts_without_mutation(self) -> None:
+        variants = (
+            NAP_070.replace("this_cpu_read(kstat.irqs_sum)", "0"),
+            NAP_070.replace("KERNEL_VERSION(6, 16, 0)", "KERNEL_VERSION(7, 5, 0)"),
+            NAP_070.replace("NAP_BIN_CONST struct bin_attribute *a", "struct bin_attribute *a", 1),
+            NAP_070.replace("&bin_attr_latency,", ""),
+            NAP_070.replace("tables_read, tables_write,", "tables_read, NULL,"),
+            NAP_070 + "this_cpu_read(irq_stat.apic_timer_irqs);\n",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "nap.c"
+            for n, variant in enumerate(variants):
+                with self.subTest(variant=n):
+                    raw = variant.encode()
+                    source.write_bytes(raw)
+                    result = subprocess.run(
+                        [sys.executable, str(SCRIPT), str(source)], capture_output=True
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(raw, source.read_bytes())
+
     def test_ports_all_renamed_apis_idempotently(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "nap.c"
@@ -176,7 +240,6 @@ class NapKernelApiTests(unittest.TestCase):
             self.assertEqual(source.read_text(encoding="utf-8"), upstream)
             subprocess.run([sys.executable, str(SCRIPT), str(source)], check=True)
             self.assertEqual(source.read_text(encoding="utf-8"), upstream)
-            # A missing version guard must not silently pass as a native port.
             source.write_text(
                 upstream.replace(
                     "#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 2, 0)",
@@ -189,6 +252,32 @@ class NapKernelApiTests(unittest.TestCase):
             )
             self.assertNotEqual(invalid.returncode, 0)
 
+
+
+class NapSimdPort(unittest.TestCase):
+    def test_masks_and_avx2_builtin_with_rejection_of_unknown_sources(self):
+        p = SCRIPT.with_name("port-nap-state.py")
+        portable = runpy.run_path(str(p))["portable_simd"]
+        samples = {
+            "__builtin_shuffle(v, z, (vi){ 4, 4, 0, 1 });":
+                "__builtin_shufflevector(v, z, 4, 4, 0, 1);",
+            "__builtin_shuffle(v, (vi){ 4, 5, 6, 7,\n 4, 5, 6, 7 });":
+                "__builtin_shufflevector(v, v, 4, 5, 6, 7,\n 4, 5, 6, 7);",
+        }
+        text = '#include "nap.h"\n' + "\n".join(samples) * 6
+        text += "\nreturn __builtin_ia32_gathersiv8sf((vf){ }, base, idx, mask, 4);\n"
+        with self.assertRaisesRegex(SystemExit, "unreviewed vector"):
+            portable(text.encode())
+        with patch.object(portable.__globals__["hashlib"], "sha256") as sha:
+            sha.return_value.hexdigest.return_value = portable.__globals__["SIMD_SHA"]
+            result = portable(text.encode())
+            for expected in samples.values():
+                self.assertEqual(result.count(expected), 6)
+            self.assertIn("#define NAP_GATHER8 __builtin_ia32_gatherd_ps256", result)
+            self.assertIn("#define NAP_GATHER8 __builtin_ia32_gathersiv8sf", result)
+            self.assertIn("return NAP_GATHER8((vf){ }, base, idx, mask, 4);", result)
+            with self.assertRaisesRegex(SystemExit, "unexpected shuffle"):
+                portable(text.replace(next(iter(samples)), "", 1).encode())
 
 
 if __name__ == "__main__":

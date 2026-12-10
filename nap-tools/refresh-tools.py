@@ -18,7 +18,7 @@ REQUIRED = ("napctl", "README", "nap-state.service", "nap-state-save.service",
             "nap-state-save.timer", "napviz.html", "napviz/build.py",
             "napviz/core.js", "napviz/ui.js", "napviz/template.html", "napviz/test_core.js")
 LOCAL = (".gitignore", ".gitattributes", "configure-services", "install-tools.py", "make-archive.py",
-         "refresh-tools.py", "integration.patch")
+         "refresh-tools.py", "integration.patch", "napctl-v7", "napviz-v7.js", "napviz-v7.html")
 
 
 

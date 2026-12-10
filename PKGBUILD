@@ -20,6 +20,7 @@ makedepends=(
   pahole
   perl
   python
+  nodejs # NAP viewer parity tests
   tar
   xz
 
@@ -133,7 +134,7 @@ sha256sums=(
   'c3783d5ed19a734eb6198fad95194e6527ee52e49ede9e188eb107ec763a1148'
   '4ac7cdcd2efdcd5fda021eefa670166832bbb493ea7b33f6e66eca1a67cb4e31'
   '8e4738f3aaa22832b3e45dca7b226460702e88bcdcd026ea5d5062e5aa0444de'
-  '58c97868ab414a9600e59a5c170dc44803b49fe07a10f7a4497076ae7ca6ffac'
+  '044bb02336c2157de23927bf85709e374a9e4c5730f88868ed6ba485358b31da'
   'b59543c9aac43412e8b90b050380f482214ab33c4703d621ff0ea91ea39c6761'
   '07068c432fd7e80689f44a28346f1909de9ee77aa3e72dfaa6a4ea89d9921afd'
   '1f7df01db0bcd7c18230878003466ac3f651f8f21e74323b7e8178871d824f74'
@@ -258,7 +259,13 @@ prepare() {
 
   python3 "$startdir/automation/fix-nap-kernel-api.py" \
     drivers/cpuidle/governors/nap/nap.c
-  git diff --check -- drivers/cpuidle/governors/nap/nap.c
+  python3 "$startdir/automation/port-nap-state.py" drivers/cpuidle/governors/nap
+  git diff --check -- drivers/cpuidle/governors/nap
+  if [[ -f drivers/cpuidle/governors/nap/nap-state-v7.inc ]]; then
+    local nap_source="$PWD/drivers/cpuidle/governors/nap"
+    NAP_TOOLS_TEST_SOURCE_DIR="$srcdir/nap-tools-latest" NAP_V7_KERNEL_SOURCE="$nap_source" \
+      python3 "$startdir/tests/test_nap_v7_tools.py" -v
+  fi
 
   python3 "$startdir/automation/configure-zen-interactive.py" "$PWD"
   python3 "$startdir/automation/configure-firmware-info.py" "$PWD"

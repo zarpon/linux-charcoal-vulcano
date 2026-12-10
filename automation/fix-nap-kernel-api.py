@@ -74,8 +74,40 @@ def native_nap_065_irq_contract(text: str) -> bool:
         and "IRQ_COUNT_CALL_FUNCTION" not in text
     )
 
+def native_nap_070_contract(text: str) -> bool:
+    """Recognize NAP 0.7's total IRQ counter and guarded tables/latency API."""
+    lines = "\n".join(line.strip() for line in text.splitlines())
+    components = (
+        'static u32 nap_irqs(void)\n{\nreturn (u32)this_cpu_read(kstat.irqs_sum);\n}',
+        '#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)\n'
+        '#define NAP_BIN_CONST const\n#else\n#define NAP_BIN_CONST\n#endif',
+        'static NAP_BIN_CONST struct bin_attribute bin_attr_tables =\n'
+        '__BIN_ATTR(tables, 0600, tables_read, tables_write, NAP_LK * NAP_TAB_BYTES);',
+        'static NAP_BIN_CONST struct bin_attribute bin_attr_latency =\n'
+        '__BIN_ATTR(latency, 0444, latency_read, NULL, 0);',
+        'static NAP_BIN_CONST struct bin_attribute *NAP_BIN_CONST nap_bin_attrs[] = {\n'
+        '&bin_attr_tables,\n&bin_attr_latency,\nNULL,\n};',
+        'static const struct attribute_group nap_attr_group = {\n'
+        '.attrs = nap_attrs,\n.bin_attrs = nap_bin_attrs,\n};',
+    )
+    callback = (
+        r"(?m)^static ssize_t {}\(struct file \*f, struct kobject \*kobj,\n"
+        r"NAP_BIN_CONST struct bin_attribute \*a, char \*buf,\nloff_t off, size_t count\)$"
+    )
+    return (
+        all(lines.count(part) == 1 for part in components)
+        and text.count('this_cpu_read(kstat.irqs_sum)') == 1
+        and all(len(re.findall(callback.format(name), lines)) == 1
+                for name in ('tables_read', 'tables_write', 'latency_read'))
+        and not any(re.search(r"(?<!const )" + re.escape(old), text) or new in text
+                    for old, new, _, _ in REWRITES)
+    )
+
+
 def rewrite(path: Path) -> bool:
     text = path.read_text(encoding="utf-8")
+    if native_nap_070_contract(text):
+        return False
     changed = False
     for old, new, expected, label in REWRITES:
         pattern = re.compile(r"(?<!const )" + re.escape(old))

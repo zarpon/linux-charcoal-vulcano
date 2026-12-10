@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Version-aware NAP state control. Legacy data and v7 data never mix."""
+import argparse
+import errno
+import fcntl
+import hashlib
+import math
+import os
+from pathlib import Path
+import runpy
+import struct
+import sys
+import tempfile
+
+BASE = Path(__file__).resolve().parent
+DEVICE = Path(os.getenv("NAPCTL_MODEL_DEVICE", "/dev/nap-model-state"))
+MODEL_MAGIC = b"NAPMOD07"
+RESET = b"NAPRST07"
+FILE_MAGIC = b"NAPSET07"
+COEFF = struct.Struct("<1360f")
+HEAD = struct.Struct("<8sI32s")
+RECORD = 8 + COEFF.size
+LIMIT = 8192
+MAX_FILE = HEAD.size + LIMIT * (4 + RECORD) + 32
+
+
+def coefficients(blob):
+    if len(blob) != RECORD or blob[:8] != MODEL_MAGIC:
+        raise ValueError("incompatible NAP 0.7 coefficient record")
+    coeff = COEFF.unpack_from(blob, 8)
+    if any(not math.isfinite(v) or abs(v) > 1024 for v in coeff):
+        raise ValueError("nonfinite or out-of-range coefficients")
+    return coeff
+
+
+def parse(data):
+    if data[:8] == MODEL_MAGIC:
+        coefficients(data)
+        return None, [(None, data)]
+    if len(data) < HEAD.size + 32:
+        raise ValueError("truncated NAP 0.7 state")
+    magic, n, signature = HEAD.unpack_from(data)
+    if magic != FILE_MAGIC or not 1 <= n <= LIMIT or len(data) != HEAD.size + n * (4 + RECORD) + 32:
+        raise ValueError("incompatible or truncated NAP 0.7 state")
+    if hashlib.sha256(data[:-32]).digest() != data[-32:]:
+        raise ValueError("damaged NAP 0.7 state")
+    results = []
+    for i in range(n):
+        offset = HEAD.size + i * (4 + RECORD)
+        cpu, = struct.unpack_from("<I", data, offset)
+        blob = data[offset + 4:offset + 4 + RECORD]
+        coefficients(blob)
+        results.append((cpu, blob))
+    if len({cpu for cpu, _ in results}) != n:
+        raise ValueError("duplicate CPU in NAP state")
+    return signature, results
+
+
+def encode(signature, rows):
+    if not 1 <= len(rows) <= LIMIT:
+        raise ValueError("invalid CPU count in state")
+    data = HEAD.pack(FILE_MAGIC, len(rows), signature)
+    data += b"".join(struct.pack("<I", cpu) + blob for cpu, blob in rows)
+    return data + hashlib.sha256(data).digest()
+
+
+def get(path):
+    with open(path, "rb") as fd:
+        data = fd.read(MAX_FILE + 1)
+    if len(data) > MAX_FILE:
+        raise ValueError("NAP state exceeds size limit")
+    return data
+
+
+def save(path, data):
+    path = Path(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".nap-", delete=False) as fd:
+        tmp = Path(fd.name)
+        try:
+            fd.write(data)
+            fd.flush()
+            os.fsync(fd.fileno())
+            os.replace(tmp, path)
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def save_snapshot(current, previous, machine, rows):
+    fresh = encode(machine, rows)
+    try:
+        old = get(current)
+        signature, _ = parse(old)
+    except (ValueError, FileNotFoundError):
+        # The bounded read can reject an oversized file before parsing. A
+        # malformed/missing current must not suppress future saves or replace
+        # the good backup. Real I/O and permission errors still propagate.
+        pass
+    else:
+        if signature == machine:
+            save(previous, old)
+    save(current, fresh)
+
+
+def collect(fd, cpus):
+    out = []
+    for cpu in cpus:
+        try:
+            blob = os.pread(fd, RECORD, cpu * RECORD)
+        except OSError as exc:
+            if exc.errno in (errno.ENODATA, errno.ENODEV):
+                continue
+            if exc.errno == errno.EAGAIN:
+                raise OSError(f"CPU {cpu} still has a queued model; retry after it has idled") from exc
+            raise
+        coefficients(blob)
+        out.append((cpu, blob))
+    return out
+
+
+def write(fd, cpu, blob):
+    if os.pwrite(fd, blob, cpu * RECORD) != RECORD:
+        raise OSError("short NAP model write")
+
+
+def restore(fd, data, cpus, machine, force):
+    signature, rows = parse(data)
+    if signature is not None and signature != machine and not force:
+        raise ValueError("CPU model or idle state table differs (use --force only if appropriate)")
+    count = 0
+    for cpu, blob in rows:
+        for target in cpus if cpu is None else ([cpu] if cpu in cpus else []):
+            write(fd, target, blob)
+            count += 1
+    return count
+
+
+def main():
+    legacy = BASE / "napctl-legacy"
+    if not DEVICE.exists():
+        os.execv(str(legacy), ["napctl", *sys.argv[1:]])
+    shared = runpy.run_path(str(legacy))
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    for name in ("export", "import", "info", "save", "restore", "reset", "average"):
+        item = commands.add_parser(name)
+        if name in ("export", "import", "info"):
+            item.add_argument("file")
+        if name in ("import", "restore"):
+            item.add_argument("--force", action="store_true")
+        if name == "average":
+            item.add_argument("out")
+            item.add_argument("inputs", nargs="+")
+    a = parser.parse_args()
+    if a.cmd == "info":
+        _, rows = parse(get(a.file))
+        print(f"NAP 0.7: {len(rows)} models; 16→16→32 neural and 16→32 linear correction")
+        return
+    if a.cmd == "average":
+        vectors = []
+        for path in a.inputs:
+            signature, rows = parse(get(path))
+            if signature is not None:
+                raise ValueError("average expects individual coefficient records")
+            vectors.append(coefficients(rows[0][1]))
+        save(a.out, MODEL_MAGIC + COEFF.pack(*(math.fsum(x) / len(vectors) for x in zip(*vectors))))
+        return
+
+    lock = os.open(shared["LOCK"], os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cpus = shared["online_cpus"]()
+        machine = shared["machine_signature"]()
+        directory = Path(shared["STATE_DIR"])
+        current, previous = directory / "state-v7", directory / "state-v7.prev"
+        fd = os.open(DEVICE, os.O_RDONLY if a.cmd in ("export", "save") else os.O_WRONLY)
+        try:
+            if a.cmd in ("export", "save"):
+                rows = collect(fd, cpus)
+                if not rows:
+                    print("No initialized NAP 0.7 models to save")
+                    return
+                if a.cmd == "save":
+                    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    save_snapshot(current, previous, machine, rows)
+                else:
+                    save(a.file, encode(machine, rows))
+                print(f"Saved NAP 0.7 models for {len(rows)} CPUs")
+            elif a.cmd == "import":
+                print(f"Queued models for {restore(fd, get(a.file), cpus, machine, a.force)} CPUs")
+            elif a.cmd == "restore":
+                for path in (current, previous):
+                    if path.exists():
+                        try:
+                            count = restore(fd, get(path), cpus, machine, a.force)
+                        except ValueError as exc:
+                            print(f"{path.name}: {exc}", file=sys.stderr)
+                        else:
+                            if count:
+                                print(f"Queued models for {count} CPUs from {path.name}")
+                                return
+                print("No compatible NAP 0.7 state; the default remains")
+            else:
+                for cpu in cpus:
+                    write(fd, cpu, RESET + bytes(COEFF.size))
+                print(f"Queued default models for {len(cpus)} CPUs")
+        finally:
+            os.close(fd)
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        sys.exit(f"napctl: {error}")
