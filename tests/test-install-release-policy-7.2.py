@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+import os
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "install-charcoal.sh"
@@ -149,6 +150,89 @@ class InstallerReleasePolicyTests(unittest.TestCase):
         result = self.run_selector(record)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Refusing asset outside", result.stderr)
+
+    def run_discovery(self, status, headers="", redirect=None, public_status=302, api_record=None):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            release_json = work / "fixture.json"
+            release_json.write_text(json.dumps(api_record), encoding="utf-8")
+            log = work / "requests"
+            env = dict(os.environ, API_CODE=str(status), API_HEADERS=headers,
+                       PUBLIC_CODE=str(public_status), PUBLIC_REDIRECT=redirect or "",
+                       FIXTURE=str(release_json), REQUEST_LOG=str(log))
+            result = subprocess.run(
+                ["bash", "-c", r"""
+source "$1"
+WORKDIR=$2
+curl() {
+  local url=${!#} output="" headerfile=""
+  while (( $# )); do
+    case "$1" in
+      --output) output=$2; shift ;;
+      --dump-header) headerfile=$2; shift ;;
+    esac
+    shift
+  done
+  case "$url" in
+    "$RELEASES_API")
+      printf 'api\n' >> "$REQUEST_LOG"
+      printf 'HTTP/2 %s\r\n%s\r\n' "$API_CODE" "$API_HEADERS" > "$headerfile"
+      cp "$FIXTURE" "$output"
+      printf '%s' "$API_CODE"
+      ;;
+    "$RELEASES_PAGE")
+      printf 'public\n' >> "$REQUEST_LOG"
+      printf '%s\t%s' "$PUBLIC_CODE" "$PUBLIC_REDIRECT"
+      ;;
+    *) return 99 ;;
+  esac
+}
+fetch_release_metadata
+""", "_", str(INSTALLER), directory],
+                env=env, text=True, capture_output=True, check=False,
+            )
+            return result, log.read_text().splitlines()
+
+    def test_api_success_does_not_query_public_page(self):
+        tag = "charcoal-7.2.15.valve1nofrl.cc2-r1082"
+        result, queries = self.run_discovery(200, api_record=release(tag, prerelease=False))
+        self.assertEqual(queries, ["api"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0], tag)
+
+    def test_proven_throttling_uses_public_latest_once(self):
+        tag = "charcoal-7.2.15.valve1nofrl.cc2-r1082"
+        target = f"https://github.com/{REPOSITORY}/releases/tag/{tag}"
+        for status, head in ((403, "X-RateLimit-Remaining: 0\r\n"),
+                             (403, "retry-after: 90\r\n"), (429, "")):
+            with self.subTest(status=status, headers=head):
+                result, queries = self.run_discovery(status, head, target)
+                self.assertEqual(queries, ["api", "public"])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), [
+                    tag, "linux-charcoal-72-7.2.15.valve1nofrl.cc2-r1082.zip",
+                    f"{DOWNLOAD_PREFIX}{tag}/linux-charcoal-72-7.2.15.valve1nofrl.cc2-r1082.zip",
+                    "RELEASE-ZIP-SHA256SUM", f"{DOWNLOAD_PREFIX}{tag}/RELEASE-ZIP-SHA256SUM",
+                ])
+
+    def test_unexplained_forbidden_or_bad_api_data_has_no_fallback(self):
+        for status, headers in ((403, ""), (403, "X-RateLimit-Remaining: 1"), (200, "")):
+            with self.subTest(status=status):
+                result, queries = self.run_discovery(status, headers)
+                self.assertEqual(queries, ["api"])
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_public_latest_refuses_wrong_repositories_previews_or_bad_status(self):
+        tag = "charcoal-7.2.15.valve1nofrl.cc2-r1082"
+        prefix = f"https://github.com/{REPOSITORY}/releases/tag/"
+        for target, public_code in ((f"https://github.com/other/repo/releases/tag/{tag}", 302),
+                                    (prefix + "charcoal-7.2-preview-7.2.15-r1082", 302),
+                                    (prefix + tag + "?redirect=1", 302),
+                                    (prefix + tag, 403)):
+            with self.subTest(target=target, public_code=public_code):
+                result, queries = self.run_discovery(429, redirect=target, public_status=public_code)
+                self.assertEqual(queries, ["api", "public"])
+                self.assertNotEqual(result.returncode, 0)
 
     def test_master_publishes_latest_and_development_has_no_automatic_trigger(self):
         workflow = (ROOT / ".github/workflows/push.yml").read_text()
