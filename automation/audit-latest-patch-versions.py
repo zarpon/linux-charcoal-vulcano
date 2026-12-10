@@ -8,9 +8,11 @@ chronologically nearest kernel variant of that same newest release.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -127,6 +129,33 @@ def kernel_series(kernel_version: str) -> str:
     return f"{parsed[0]}.{parsed[1]}"
 
 
+def audit_moved_kernel_agnostic_source(spec, record, expected, token) -> str | None:
+    """Accept a newer repository HEAD only when the selected patch bytes match."""
+    repository = spec.get("repository")
+    locked_commit = record.get("commit")
+    locked_digest = record.get("sha256")
+    if (
+        not isinstance(repository, str)
+        or record.get("repository") != repository
+        or not isinstance(locked_commit, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", locked_commit)
+        or not isinstance(locked_digest, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", locked_digest)
+    ):
+        return "missing or invalid locked source identity"
+    old_url = f"https://raw.githubusercontent.com/{repository}/{locked_commit}/{expected.path}"
+    try:
+        old = resolver.request_bytes(old_url, token)
+        current = resolver.request_bytes(expected.url, token)
+    except resolver.ResolveError as exc:
+        return f"unable to prove source equivalence: {exc}"
+    if not resolver.looks_like_patch(old) or hashlib.sha256(old).hexdigest() != locked_digest:
+        return "locked source bytes do not match the recorded SHA-256"
+    if current != old:
+        return "newest source bytes differ from the locked patch"
+    return None
+
+
 def audit_component(
     name: str,
     spec: dict[str, Any],
@@ -219,8 +248,17 @@ def audit_component(
         or record.get("origin") != "upstream-kernel-agnostic"
     ):
         failures.append(f"{name}: kernel-agnostic source policy is not locked directly")
-    elif upstream.get("path") != expected.path or upstream.get("commit") != expected.sha:
+    elif upstream.get("path") != expected.path:
         failures.append(f"{name}: kernel-agnostic source differs from {expected.path}")
+    elif upstream.get("commit") != expected.sha:
+        problem = audit_moved_kernel_agnostic_source(spec, upstream, expected, token)
+        if problem:
+            failures.append(f"{name}: kernel-agnostic source differs from {expected.path}: {problem}")
+        else:
+            print(
+                f"{name}: kernel-agnostic source at {expected.path} is byte-identical "
+                f"at locked {upstream['commit']} and current {expected.sha}"
+            )
     else:
         print(f"{name}: current kernel-agnostic source selected: {expected.path}")
     return failures

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import sys
 import unittest
@@ -144,6 +145,71 @@ class LatestReleaseNativeSeriesAuditTests(unittest.TestCase):
                 record, "6.18.53", None,
             )
         self.assertTrue(any("latest version metadata" in f for f in failures))
+
+
+class MovedKernelAgnosticSourceAuditTests(unittest.TestCase):
+    data = b"--- a/net/example.c\n+++ b/net/example.c\n@@ -1 +1 @@\n-old\n+new\n"
+    path = "patches/example.patch"
+    old_sha = "a" * 40
+    new_sha = "b" * 40
+    spec = {"name": "example", "repository": "example/upstream"}
+
+    def audit(self, current=None, old=None, *, path=None, changes=None, failure=None):
+        record = {
+            "origin": "upstream-kernel-agnostic",
+            "selection": "latest-kernel-agnostic",
+            "repository": self.spec["repository"],
+            "commit": self.old_sha,
+            "path": self.path,
+            "sha256": hashlib.sha256(self.data).hexdigest(),
+        }
+        record.update(changes or {})
+        snapshot = record.copy()
+        candidate_path = path or self.path
+        url = f"https://raw.githubusercontent.com/example/upstream/{self.new_sha}/{candidate_path}"
+        expected = MODULE.resolver.Candidate(candidate_path, self.new_sha, url, 0, None, None)
+        response = [
+            self.data if old is None else old,
+            self.data if current is None else current,
+        ]
+        with mock.patch.object(MODULE.resolver, "upstream_candidates", return_value=[expected]), \
+                mock.patch.object(MODULE.resolver, "request_bytes",
+                                  side_effect=failure if failure else response) as download:
+            failures = MODULE.audit_component("example", self.spec, record, "7.2.15", "token")
+        self.assertEqual(record, snapshot, "audit must preserve the locked commit")
+        return failures, download.call_args_list
+
+    def test_advanced_commit_with_identical_bytes_passes(self):
+        errors, calls = self.audit()
+        self.assertEqual(errors, [])
+        self.assertEqual(calls, [
+            mock.call(f"https://raw.githubusercontent.com/example/upstream/{self.old_sha}/{self.path}", "token"),
+            mock.call(f"https://raw.githubusercontent.com/example/upstream/{self.new_sha}/{self.path}", "token"),
+        ])
+
+    def test_changed_bytes_fail(self):
+        errors, _ = self.audit(current=self.data.replace(b"+new", b"+different"))
+        self.assertIn("newest source bytes differ", errors[0])
+
+    def test_digest_is_not_trusted_without_old_bytes(self):
+        modified = self.data.replace(b"+new", b"+different")
+        errors, _ = self.audit(old=modified, current=modified)
+        self.assertIn("recorded SHA-256", errors[0])
+
+    def test_changed_paths_and_unproven_origin_fail_before_download(self):
+        for kwargs in ({"path": "patches/replacement.patch"},
+                       {"changes": {"repository": "untrusted/upstream"}},
+                       {"changes": {"commit": "main"}},
+                       {"changes": {"sha256": None}}):
+            with self.subTest(kwargs=kwargs):
+                errors, calls = self.audit(**kwargs)
+                self.assertTrue(errors)
+                self.assertEqual(calls, [])
+
+    def test_download_error_fails_closed(self):
+        errors, calls = self.audit(failure=MODULE.resolver.ResolveError("unavailable"))
+        self.assertIn("unable to prove source equivalence", errors[0])
+        self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":
