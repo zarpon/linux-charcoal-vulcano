@@ -5,6 +5,7 @@ set -Eeuo pipefail
 
 readonly REPOSITORY="zarpon/linux-charcoal-vulcano"
 readonly RELEASES_API="https://api.github.com/repos/${REPOSITORY}/releases/latest"
+readonly RELEASES_PAGE="https://github.com/${REPOSITORY}/releases/latest"
 readonly RELEASE_DOWNLOAD_PREFIX="https://github.com/${REPOSITORY}/releases/download/"
 readonly RELEASE_TAG_PREFIX="charcoal-"
 readonly RELEASE_ZIP_PREFIX="linux-charcoal-"
@@ -76,19 +77,15 @@ download_file() {
 }
 
 parse_release_metadata() {
-  local releases_json=$1
-  python3 - "$releases_json" "$REPOSITORY" "$RELEASE_DOWNLOAD_PREFIX" "$RELEASE_TAG_PREFIX" "$RELEASE_ZIP_PREFIX" <<'PY'
+  local releases_json=$1 mode=${2:-api}
+  python3 - "$releases_json" "$REPOSITORY" "$RELEASE_DOWNLOAD_PREFIX" "$RELEASE_TAG_PREFIX" "$RELEASE_ZIP_PREFIX" "$mode" <<'PY'
 import json
 import re
 import sys
 from pathlib import PurePosixPath
 
-releases_json, repository, download_prefix, tag_prefix, zip_prefix = sys.argv[1:]
-with open(releases_json, encoding="utf-8") as handle:
-    releases = json.load(handle)
-if not isinstance(releases, dict):
-    raise SystemExit("GitHub did not return the Latest stable release")
-releases = [releases]
+releases_json, repository, download_prefix, tag_prefix, zip_prefix, *options = sys.argv[1:]
+mode = options[0] if options else "api"
 
 def text(value, label):
     if not isinstance(value, str) or not value or any(c in value for c in "\x00\r\n"):
@@ -105,23 +102,43 @@ def checked_asset(asset, expected, tag):
     return url
 
 # Keep Valve revisions in sync with VALVE_STABLE_REVISION in prepare-steamos-stable.py.
-selected = None
-for release in releases:
-    if not isinstance(release, dict):
-        continue
-    tag = release.get("tag_name")
-    if release.get("draft") is not False or release.get("prerelease") is not False:
-        continue
-    if isinstance(tag, str) and re.fullmatch(re.escape(tag_prefix) + r"[0-9]+\.[0-9]+\.[0-9]+\.valve[0-9]+(?:nofrl|(?:\.[0-9]+)*)\.cc[0-9]+-r[0-9]+", tag):
-        if tuple(map(int, tag[len(tag_prefix):].split('.')[:2])) < (7, 2):
-            continue
-        selected = release
-        break
-if selected is None:
+pattern = re.compile(
+    re.escape(tag_prefix)
+    + r"([0-9]+)\.([0-9]+)\.[0-9]+\.valve[0-9]+(?:nofrl|(?:\.[0-9]+)*)\.cc[0-9]+-r[0-9]+"
+)
+
+def stable_tag(tag):
+    match = pattern.fullmatch(tag) if isinstance(tag, str) else None
+    if match and tuple(map(int, match.groups())) >= (7, 2):
+        return match
+    return None
+
+with open(releases_json, encoding="utf-8") as handle:
+    if mode == "redirect":
+        prefix = f"https://github.com/{repository}/releases/tag/"
+        target = handle.read()
+        tag = target.removeprefix(prefix)
+        match = stable_tag(tag)
+        if not target.startswith(prefix) or not match:
+            raise SystemExit("GitHub Latest page did not redirect to a valid Charcoal stable release")
+        # Match the stable publisher's ${PKGBASE}-${PKGVER}-r${GITHUB_RUN_NUMBER}.zip.
+        archive = f"{zip_prefix}{match[1]}{match[2]}-{tag.removeprefix(tag_prefix)}.zip"
+        checksum = "RELEASE-ZIP-SHA256SUM"
+        for value in (tag, archive, f"{download_prefix}{tag}/{archive}",
+                      checksum, f"{download_prefix}{tag}/{checksum}"):
+            print(value)
+        raise SystemExit(0)
+    if mode != "api":
+        raise SystemExit("Invalid release metadata source")
+    release = json.load(handle)
+if not isinstance(release, dict):
+    raise SystemExit("GitHub did not return the Latest stable release")
+if (release.get("draft") is not False or release.get("prerelease") is not False
+        or not stable_tag(release.get("tag_name"))):
     raise SystemExit("No published Charcoal SteamOS stable release was found")
 
-tag = text(selected.get("tag_name"), "release tag")
-assets = selected.get("assets")
+tag = text(release.get("tag_name"), "release tag")
+assets = release.get("assets")
 if not isinstance(assets, list):
     raise SystemExit("GitHub stable release has no assets")
 archives = [a for a in assets if isinstance(a, dict) and str(a.get("name", "")).startswith(zip_prefix) and str(a.get("name", "")).endswith(".zip")]
@@ -304,6 +321,43 @@ attempt_rollback() {
   return 1
 }
 
+fetch_release_metadata() {
+  local status redirect
+  status="$(curl --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --max-time 45 --header 'Accept: application/vnd.github+json' \
+    --header 'X-GitHub-Api-Version: 2022-11-28' --user-agent "$USER_AGENT" \
+    --dump-header "$WORKDIR/release.headers" --write-out '%{http_code}' \
+    --output "$WORKDIR/releases.json" "$RELEASES_API")" || return 1
+
+  if [[ "$status" == 200 ]]; then
+    parse_release_metadata "$WORKDIR/releases.json"
+    return
+  fi
+
+  # Never retry a rate-limited REST request. An unrelated 403 must still fail closed.
+  if [[ "$status" == 429 ]] || { [[ "$status" == 403 ]] &&
+      awk 'tolower($0) ~ /^http\// {limited=0}
+           tolower($0) ~ /^x-ratelimit-remaining:[[:space:]]*0[[:space:]]*$/ {limited=1}
+           tolower($0) ~ /^retry-after:[[:space:]]*[^[:space:]]/ {limited=1}
+           END {exit !limited}' "$WORKDIR/release.headers"; }; then
+    printf 'GitHub API rate limit (HTTP %s); checking the official public Latest release page.\n' "$status" >&2
+    status="$(curl --silent --show-error --proto '=https' --connect-timeout 15 --max-time 45 \
+      --header 'Cache-Control: no-cache' --user-agent "$USER_AGENT" --output /dev/null \
+      --write-out $'%{http_code}\t%{redirect_url}' "$RELEASES_PAGE")" || return 1
+    redirect=${status#*$'\t'}
+    case "${status%%$'\t'*}" in
+      301|302|303|307|308) ;;
+      *) printf 'GitHub public Latest page did not return a release redirect.\n' >&2; return 1 ;;
+    esac
+    printf '%s' "$redirect" > "$WORKDIR/latest.redirect"
+    parse_release_metadata "$WORKDIR/latest.redirect" redirect
+    return
+  fi
+
+  printf 'GitHub release metadata request failed (HTTP %s).\n' "$status" >&2
+  return 1
+}
+
 main() {
   for cmd in curl python3 mktemp pacman awk find sort steamos-readonly steamos-devmode; do require_command "$cmd"; done
   (( EUID == 0 )) || require_command sudo
@@ -311,13 +365,8 @@ main() {
   trap cleanup EXIT
 
   info "Fetching published Charcoal SteamOS stable releases..."
-  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --retry 3 --connect-timeout 15 --header 'Accept: application/vnd.github+json' \
-    --header 'X-GitHub-Api-Version: 2022-11-28' --user-agent "$USER_AGENT" \
-    --output "$WORKDIR/releases.json" "$RELEASES_API"
-
   local metadata
-  metadata="$(parse_release_metadata "$WORKDIR/releases.json")" || die "Could not identify a valid SteamOS stable release"
+  metadata="$(fetch_release_metadata)" || die "Could not identify a valid SteamOS stable release"
   local -a fields
   mapfile -t fields <<< "$metadata"
   (( ${#fields[@]} == 5 )) || die "Incomplete GitHub stable release metadata"
