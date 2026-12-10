@@ -91,6 +91,60 @@ class PreferredTagTests(unittest.TestCase):
         self.assertIn("Port-Target: evlaV/linux-integration 7.2.0-rc3-valve-beta1", port)
 
 
+class CpuOptimizationPortTests(unittest.TestCase):
+    upstream = b"""@@ -135,2 +139,2 @@ config MPENTIUM4
+ config MK6
+ \tbool "K6/K6-II/K6-III"
+@@ -281,1 +296,10 @@ config X86_GENERIC
++choice
++\tprompt "x86_64 Compiler Build Optimization"
++\tdepends on !X86_NATIVE_CPU
++\tdefault GENERIC_CPU
++config MK8
++\tbool "AMD Opteron/Athlon64/Hammer/K8"
++\thelp
++\t  AMD Opteron or Athlon64.
++endchoice
+
+@@ -290,8 +701,8 @@ config X86_INTERNODE_CACHE_SHIFT
+ config X86_L1_CACHE_SHIFT
+ config X86_INTEL_USERCOPY
+ config X86_USE_PPRO_CHECKSUM
+ config X86_TSC
+ config X86_HAVE_PAE
+ config X86_CMOV
+ config X86_MINIMUM_CPU_FAMILY
+diff --git a/arch/x86/Makefile b/arch/x86/Makefile
++ifdef CONFIG_MK8
++        KBUILD_CFLAGS += -march=k8
++        KBUILD_RUSTFLAGS += -Ctarget-cpu=k8
++endif
+"""
+
+    def test_splits_k8_without_hiding_native_or_losing_tuning(self) -> None:
+        patch = MODULE.adapt_cpu_optimizations_for_valve_72(self.upstream)
+        self.assertIn(b"@@ -135,2 +139,7 @@ config MPENTIUM4", patch)
+        self.assertIn(b"+config MK8_32\n", patch.split(b"+choice\n", 1)[0])
+        self.assertIn(b"@@ -281,1 +296,11 @@ config X86_GENERIC", patch)
+        self.assertIn(b"+\tdepends on !X86_NATIVE_CPU && !MK8_32\n", patch)
+        self.assertIn(b'+config MK8\n+\tbool "AMD Opteron/Athlon64/Hammer/K8"\n'
+                      b'+\tdepends on X86_64\n', patch)
+        pae = patch.split(b" config X86_HAVE_PAE\n", 1)[1].split(b" config X86_CX8\n", 1)[0]
+        added = next(line for line in pae.splitlines() if line.startswith(b"+"))
+        self.assertIn(b" || MK8_32 || ", added)
+        self.assertNotIn(b" || MK8 || ", added)
+        self.assertNotIn(b" || MCORE2 || ", added)
+        self.assertIn(b"+ifneq ($(filter y,$(CONFIG_MK8) $(CONFIG_MK8_32)),)\n"
+                      b"+        KBUILD_CFLAGS += -march=k8\n"
+                      b"+        KBUILD_RUSTFLAGS += -Ctarget-cpu=k8\n", patch)
+
+    def test_rejects_changed_cpu_choice_context(self) -> None:
+        for old in (b"config MPENTIUM4", b"+\tdepends on !X86_NATIVE_CPU\n",
+                    b"+ifdef CONFIG_MK8\n"):
+            with self.subTest(old=old), self.assertRaises(MODULE.Resolve72Error):
+                MODULE.adapt_cpu_optimizations_for_valve_72(self.upstream.replace(old, b"changed\n"))
+
+
 class ExactKernelSelectionTests(unittest.TestCase):
     def test_resolution_prefers_exact_valve_patchlevel_within_latest_release(self) -> None:
         component = {

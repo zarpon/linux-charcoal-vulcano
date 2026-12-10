@@ -58,6 +58,7 @@ def adapt_reviewed_contexts(patch: str, tree: Path) -> tuple[str, list[str]]:
 
 ROOT = Path(__file__).resolve().parents[1]
 VALVE_MANIFEST = ROOT / 'patches/ports/lru-cast-v0.3.0-valve-7.2.7.json'
+VALVE_NOFRL_MANIFEST = ROOT / 'patches/ports/lru-cast-v0.3.0-valve-7.2.15-nofrl.json'
 
 
 def digest(data: bytes) -> str:
@@ -86,11 +87,42 @@ def cast_core_additions(text: str) -> dict[str, str]:
     }
 
 
-def load_manifest() -> dict:
-    record = json.loads(VALVE_MANIFEST.read_text(encoding='utf-8'))
+def load_manifest(path: Path | None = None) -> dict:
+    record = json.loads((path or VALVE_MANIFEST).read_text(encoding='utf-8'))
     if record['schema'] != 1:
         raise RuntimeError('unknown CAST port manifest schema')
     return record
+
+
+def reviewed_targets() -> dict[str, dict]:
+    records = [load_manifest(path) for path in (VALVE_MANIFEST, VALVE_NOFRL_MANIFEST)]
+    by_commit = {record['target']['commit']: record for record in records}
+    if len(by_commit) != len(records):
+        raise RuntimeError('ambiguous CAST port target')
+    return by_commit
+
+
+def load_port(record: dict) -> bytes:
+    spec = record['port']
+    port = (ROOT / spec['path']).read_bytes()
+    context = spec.get('context')
+    if context is not None:
+        if (context != 'valve-sched-tick-curr'
+                or digest(port) != spec.get('base_sha256')):
+            raise RuntimeError('unknown CAST Valve context or unauthenticated base port')
+        sections = patch_sections(port.decode('utf-8'))
+        section = sections['kernel/sched/core.c']
+        old = (b' \tpsi_account_irqtime(rq, donor, NULL);\n'
+               b'+\t/* a task that runs on without switching still sets young bits */\n'
+               b'+\tlru_cast_use_mm(rq->curr->mm);\n')
+        if section.encode().count(old) != 1 or port.count(old) != 1:
+            raise RuntimeError('ambiguous CAST Valve scheduler context')
+        # Valve restored accounting to curr. Change only a context line; the
+        # two CAST additions and all other integrated hunks are unchanged.
+        port = port.replace(old, old.replace(b'donor, NULL', b'curr, NULL'), 1)
+    if digest(port) != spec['sha256']:
+        raise RuntimeError('authenticated complete CAST Valve port changed')
+    return port
 
 
 def verify_files(tree: Path, record: dict, *, applied: bool) -> None:
@@ -142,21 +174,19 @@ def validate_reparent_hook(tree: Path) -> None:
 
 
 def reviewed_valve_cast_port(source: bytes, tree: Path, output: Path) -> str:
-    record = load_manifest()
-    if digest(source) != record['upstream']['sha256']:
-        raise RuntimeError('unreviewed CAST upstream source SHA; refresh the complete Valve port')
     actual_head = subprocess.run(
         ['git', '-C', str(tree), 'rev-parse', 'HEAD'], check=True,
         capture_output=True, text=True,
     ).stdout.strip()
-    if actual_head != record['target']['commit']:
+    record = reviewed_targets().get(actual_head)
+    if record is None:
         raise RuntimeError('Valve kernel tree commit changed; re-review required')
+    if digest(source) != record['upstream']['sha256']:
+        raise RuntimeError('unreviewed CAST upstream source SHA; refresh the complete Valve port')
     bundled = (ROOT / record['upstream']['bundled_path']).read_bytes()
     if bundled != source:
         raise RuntimeError('bundled full CAST upstream source changed')
-    port = (ROOT / record['port']['path']).read_bytes()
-    if digest(port) != record['port']['sha256']:
-        raise RuntimeError('authenticated complete CAST Valve port changed')
+    port = load_port(record)
     original_core = cast_core_additions(source.decode('utf-8'))
     port_core = cast_core_additions(port.decode('utf-8'))
     if len(original_core) != record['port']['core_files'] or original_core != port_core:
@@ -171,7 +201,9 @@ def reviewed_valve_cast_port(source: bytes, tree: Path, output: Path) -> str:
     result = check(tree, output)
     if result.returncode:
         raise RuntimeError('complete CAST Valve port does not apply strictly: ' + result.stderr)
-    return 'reviewed-valve-7.2.7-cast-0.3.0-strict'
+    version, flavor = record['target']['tag'].split('-', 1)
+    target = f'{version}-nofrl' if flavor.endswith('nofrl') else version
+    return f"reviewed-valve-{target}-cast-{record['project_version']}-strict"
 
 
 def prepare(source: Path, output: Path, tree: Path) -> str:
@@ -203,7 +235,7 @@ def prepare(source: Path, output: Path, tree: Path) -> str:
 
 def verify_applied(source: Path, output: Path, tree: Path) -> int:
     validate_reparent_hook(tree)
-    record = load_manifest()
+    records = reviewed_targets()
     source_data = source.read_bytes()
     output_data = output.read_bytes()
     kernel_head = subprocess.run(
@@ -211,10 +243,12 @@ def verify_applied(source: Path, output: Path, tree: Path) -> int:
         capture_output=True, text=True,
     ).stdout.strip()
     count = 0
-    locked_target = (digest(source_data) == record['upstream']['sha256']
-                     and kernel_head == record['target']['commit'])
-    if locked_target or digest(output_data) == record['port']['sha256']:
-        if not locked_target or digest(output_data) != record['port']['sha256']:
+    record = records.get(kernel_head)
+    source_sha, output_sha = digest(source_data), digest(output_data)
+    locked_target = record is not None and source_sha == record['upstream']['sha256']
+    known_port = any(output_sha == candidate['port']['sha256'] for candidate in records.values())
+    if locked_target or known_port:
+        if not locked_target or output_sha != record['port']['sha256']:
             raise RuntimeError('CAST reviewed source/target requires the complete authenticated port')
         verify_files(tree, record, applied=True)
         count = len(record['files'])

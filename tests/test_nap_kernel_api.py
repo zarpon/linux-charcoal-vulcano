@@ -255,6 +255,23 @@ class NapKernelApiTests(unittest.TestCase):
 
 
 class NapSimdPort(unittest.TestCase):
+    def test_071_keeps_matching_native_simd_without_rewrite(self):
+        review = runpy.run_path(str(SCRIPT.with_name("port-nap-state.py")))["review_simd"]
+        g = review.__globals__
+        blob = b"simulated upstream native SIMD"
+        with self.assertRaisesRegex(SystemExit, "unreviewed 0.7.1 vector"):
+            review(g["SOURCE_071_SHA"], blob)
+        with self.assertRaisesRegex(SystemExit, "unknown source"):
+            review("unknown", blob)
+        with patch.object(g["hashlib"], "sha256") as sha, patch.dict(
+            g, {"portable_simd": lambda _: self.fail("native path was rewritten")}
+        ):
+            sha.return_value.hexdigest.return_value = g["SIMD_SHA"]
+            with self.assertRaisesRegex(SystemExit, "unreviewed 0.7.1 vector"):
+                review(g["SOURCE_071_SHA"], blob)
+            sha.return_value.hexdigest.return_value = g["SIMD_071_SHA"]
+            self.assertIsNone(review(g["SOURCE_071_SHA"], blob))
+
     def test_masks_and_avx2_builtin_with_rejection_of_unknown_sources(self):
         p = SCRIPT.with_name("port-nap-state.py")
         portable = runpy.run_path(str(p))["portable_simd"]

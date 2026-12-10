@@ -322,6 +322,25 @@ class CastCompletePortTests(unittest.TestCase):
             self.verify_applied()
 
 
+class CastNofrlPortTests(unittest.TestCase):
+    def test_distinct_exact_target_selects_context_without_changing_cast_hunks(self):
+        records = cast_port.reviewed_targets()
+        self.assertEqual({r['target']['tag'] for r in records.values()},
+                         {'7.2.7-valve2', '7.2.15-valve1nofrl'})
+        before, after = [cast_port.load_port(r) for r in records.values()]
+        old_context = b" \tpsi_account_irqtime(rq, donor, NULL);\n"
+        new_context = b" \tpsi_account_irqtime(rq, curr, NULL);\n"
+        self.assertEqual(before.count(old_context), 1)
+        self.assertEqual(after, before.replace(old_context, new_context, 1))
+        self.assertEqual(len(cast_port.patch_sections(after.decode())), 83)
+
+    def test_nofrl_adapter_authenticates_base_before_context_change(self):
+        record = cast_port.load_manifest(cast_port.VALVE_NOFRL_MANIFEST)
+        record['port']['base_sha256'] = '0' * 64
+        with self.assertRaisesRegex(RuntimeError, 'unauthenticated base port'):
+            cast_port.load_port(record)
+
+
 class CastReparentScopeTests(unittest.TestCase):
     def validate(self, text, name='mm/swap.c'):
         with tempfile.TemporaryDirectory() as directory:

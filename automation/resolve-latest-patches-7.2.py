@@ -166,12 +166,71 @@ def adapt_cpu_optimizations_for_valve_72(data: bytes) -> bytes:
             + ", ".join(missing)
         )
 
+    def replace_once(section: bytes, old: bytes, new: bytes) -> bytes:
+        if section.count(old) != 1:
+            raise Resolve72Error(
+                "CPU optimization upstream layout changed; expected one occurrence of "
+                + repr(old)
+            )
+        return section.replace(old, new, 1)
+
+    # The original MK8 belongs to the graysky 64-bit tuning choice, whose
+    # visibility depends on X86_NATIVE_CPU (and thereby Rust/LTO/GCOV).
+    # Do not make 32-bit X86_HAVE_PAE depend on that choice: OLPC and its
+    # device dependencies can lead back to GCOV through DEBUG_FS. Give
+    # x86-32 its own K8 choice with the same flags; retain the 64-bit MK8
+    # symbol and all other choices. MCORE2 is x86-64 only (already PAE).
+    head = data[:marker.start()]
+    head, count = re.subn(
+        rb"(@@ -\d+,\d+ \+\d+,)(\d+)( @@ config MPENTIUM4\n)",
+        lambda m: m[1] + str(int(m[2]) + 5).encode() + m[3],
+        head,
+        count=1,
+    )
+    if count != 1:
+        raise Resolve72Error("CPU optimization adapter could not locate the x86-32 choice hunk")
+    head = replace_once(
+        head,
+        b' config MK6\n \tbool "K6/K6-II/K6-III"\n',
+        b'+config MK8_32\n'
+        b'+\tbool "AMD Opteron/Athlon64/Hammer/K8"\n'
+        b'+\thelp\n'
+        b'+\t  Select this for a K8-family processor running a 32-bit kernel.\n'
+        b'+\n'
+        b' config MK6\n \tbool "K6/K6-II/K6-III"\n',
+    )
+    head = replace_once(
+        head,
+        b'+\tprompt "x86_64 Compiler Build Optimization"\n+\tdepends on !X86_NATIVE_CPU\n',
+        b'+\tprompt "x86_64 Compiler Build Optimization"\n'
+        b'+\tdepends on !X86_NATIVE_CPU && !MK8_32\n',
+    )
+    head = replace_once(
+        head,
+        b'+config MK8\n+\tbool "AMD Opteron/Athlon64/Hammer/K8"\n+\thelp\n',
+        b'+config MK8\n+\tbool "AMD Opteron/Athlon64/Hammer/K8"\n'
+        b'+\tdepends on X86_64\n+\thelp\n',
+    )
+    head, count = re.subn(
+        rb"(@@ -\d+,\d+ \+\d+,)(\d+)( @@ config X86_GENERIC\n)",
+        lambda m: m[1] + str(int(m[2]) + 1).encode() + m[3],
+        head,
+        count=1,
+    )
+    if count != 1:
+        raise Resolve72Error("CPU optimization adapter could not locate the x86-64 choice hunk")
+    makefile_body = replace_once(
+        data[makefile:],
+        b'+ifdef CONFIG_MK8\n',
+        b'+ifneq ($(filter y,$(CONFIG_MK8) $(CONFIG_MK8_32)),)\n',
+    )
+
     ported_tail = b'''@@ -238,6 +649,6 @@ config X86_L1_CACHE_SHIFT
  \tint
 -\tdefault "7" if MPENTIUM4
 -\tdefault "6" if MK7 || MPENTIUMM || MATOM || MVIAC7 || X86_GENERIC || X86_64
 +\tdefault "7" if MPENTIUM4 || MPSC
-+\tdefault "6" if MK7 || MK8 || MPENTIUMM || MCORE2 || MATOM || MVIAC7 || X86_GENERIC || GENERIC_CPU || MK8SSE3 || MK10 || MBARCELONA || MBOBCAT || MJAGUAR || MBULLDOZER || MPILEDRIVER || MSTEAMROLLER || MEXCAVATOR || MZEN || MZEN2 || MZEN3 || MZEN4 || MZEN5 || MNEHALEM || MWESTMERE || MSILVERMONT || MGOLDMONT || MGOLDMONTPLUS || MSANDYBRIDGE || MIVYBRIDGE || MHASWELL || MBROADWELL || MSKYLAKE || MSKYLAKEX || MCANNONLAKE || MICELAKE_CLIENT || MICELAKE_SERVER || MCASCADELAKE || MCOOPERLAKE || MTIGERLAKE || MSAPPHIRERAPIDS || MROCKETLAKE || MALDERLAKE || MRAPTORLAKE || MMETEORLAKE || MEMERALDRAPIDS || MDIAMONDRAPIDS || X86_NATIVE_CPU
++\tdefault "6" if MK7 || MK8 || MK8_32 || MPENTIUMM || MCORE2 || MATOM || MVIAC7 || X86_GENERIC || GENERIC_CPU || MK8SSE3 || MK10 || MBARCELONA || MBOBCAT || MJAGUAR || MBULLDOZER || MPILEDRIVER || MSTEAMROLLER || MEXCAVATOR || MZEN || MZEN2 || MZEN3 || MZEN4 || MZEN5 || MNEHALEM || MWESTMERE || MSILVERMONT || MGOLDMONT || MGOLDMONTPLUS || MSANDYBRIDGE || MIVYBRIDGE || MHASWELL || MBROADWELL || MSKYLAKE || MSKYLAKEX || MCANNONLAKE || MICELAKE_CLIENT || MICELAKE_SERVER || MCASCADELAKE || MCOOPERLAKE || MTIGERLAKE || MSAPPHIRERAPIDS || MROCKETLAKE || MALDERLAKE || MRAPTORLAKE || MMETEORLAKE || MEMERALDRAPIDS || MDIAMONDRAPIDS || X86_NATIVE_CPU
  \tdefault "4" if MGEODEGX1
  \tdefault "5" if MCRUSOE || MEFFICEON || MCYRIXIII || MK6 || MPENTIUMIII || MPENTIUMII || M686 || M586MMX || M586TSC || MVIAC3_2 || MGEODE_LX
  
@@ -180,12 +239,12 @@ def adapt_cpu_optimizations_for_valve_72(data: bytes) -> bytes:
  config X86_INTEL_USERCOPY
  \tdef_bool y
 -\tdepends on MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M586MMX || X86_GENERIC || MK7 || MEFFICEON
-+\tdepends on MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M586MMX || X86_GENERIC || MK8 || MK7 || MEFFICEON || MCORE2 || MNEHALEM || MWESTMERE || MSILVERMONT || MGOLDMONT || MGOLDMONTPLUS || MSANDYBRIDGE || MIVYBRIDGE || MHASWELL || MBROADWELL || MSKYLAKE || MSKYLAKEX || MCANNONLAKE || MICELAKE_CLIENT || MICELAKE_SERVER || MCASCADELAKE || MCOOPERLAKE || MTIGERLAKE || MSAPPHIRERAPIDS || MROCKETLAKE || MALDERLAKE || MRAPTORLAKE || MMETEORLAKE || MEMERALDRAPIDS || MDIAMONDRAPIDS
++\tdepends on MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M586MMX || X86_GENERIC || MK8 || MK8_32 || MK7 || MEFFICEON || MCORE2 || MNEHALEM || MWESTMERE || MSILVERMONT || MGOLDMONT || MGOLDMONTPLUS || MSANDYBRIDGE || MIVYBRIDGE || MHASWELL || MBROADWELL || MSKYLAKE || MSKYLAKEX || MCANNONLAKE || MICELAKE_CLIENT || MICELAKE_SERVER || MCASCADELAKE || MCOOPERLAKE || MTIGERLAKE || MSAPPHIRERAPIDS || MROCKETLAKE || MALDERLAKE || MRAPTORLAKE || MMETEORLAKE || MEMERALDRAPIDS || MDIAMONDRAPIDS
  
  config X86_USE_PPRO_CHECKSUM
  \tdef_bool y
 -\tdepends on MCYRIXIII || MK7 || MK6 || MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MVIAC3_2 || MVIAC7 || MEFFICEON || MGEODE_LX || MATOM
-+\tdepends on MCYRIXIII || MK7 || MK6 || MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MK8 || MVIAC3_2 || MVIAC7 || MEFFICEON || MGEODE_LX || MCORE2 || MATOM || MK8SSE3 || MK10 || MBARCELONA || MBOBCAT || MJAGUAR || MBULLDOZER || MPILEDRIVER || MSTEAMROLLER || MEXCAVATOR || MZEN || MZEN2 || MZEN3 || MZEN4 || MZEN5 || MNEHALEM || MWESTMERE || MSILVERMONT || MGOLDMONT || MGOLDMONTPLUS || MSANDYBRIDGE || MIVYBRIDGE || MHASWELL || MBROADWELL || MSKYLAKE || MSKYLAKEX || MCANNONLAKE || MICELAKE_CLIENT || MICELAKE_SERVER || MCASCADELAKE || MCOOPERLAKE || MTIGERLAKE || MSAPPHIRERAPIDS || MROCKETLAKE || MALDERLAKE || MRAPTORLAKE || MMETEORLAKE || MEMERALDRAPIDS || MDIAMONDRAPIDS
++\tdepends on MCYRIXIII || MK7 || MK6 || MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MK8 || MK8_32 || MVIAC3_2 || MVIAC7 || MEFFICEON || MGEODE_LX || MCORE2 || MATOM || MK8SSE3 || MK10 || MBARCELONA || MBOBCAT || MJAGUAR || MBULLDOZER || MPILEDRIVER || MSTEAMROLLER || MEXCAVATOR || MZEN || MZEN2 || MZEN3 || MZEN4 || MZEN5 || MNEHALEM || MWESTMERE || MSILVERMONT || MGOLDMONT || MGOLDMONTPLUS || MSANDYBRIDGE || MIVYBRIDGE || MHASWELL || MBROADWELL || MSKYLAKE || MSKYLAKEX || MCANNONLAKE || MICELAKE_CLIENT || MICELAKE_SERVER || MCASCADELAKE || MCOOPERLAKE || MTIGERLAKE || MSAPPHIRERAPIDS || MROCKETLAKE || MALDERLAKE || MRAPTORLAKE || MMETEORLAKE || MEMERALDRAPIDS || MDIAMONDRAPIDS
  
  config X86_TSC
  \tdef_bool y
@@ -193,7 +252,7 @@ def adapt_cpu_optimizations_for_valve_72(data: bytes) -> bytes:
  config X86_HAVE_PAE
  \tdef_bool y
 -\tdepends on MCRUSOE || MEFFICEON || MCYRIXIII || MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MVIAC7 || MATOM || X86_64
-+\tdepends on MCRUSOE || MEFFICEON || MCYRIXIII || MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MK8 || MVIAC7 || MCORE2 || MATOM || X86_64
++\tdepends on MCRUSOE || MEFFICEON || MCYRIXIII || MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MK8_32 || MVIAC7 || MATOM || X86_64
  
  config X86_CX8
  \tdef_bool y
@@ -202,17 +261,17 @@ def adapt_cpu_optimizations_for_valve_72(data: bytes) -> bytes:
  config X86_CMOV
  \tdef_bool y
 -\tdepends on (MK7 || MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MVIAC3_2 || MVIAC7 || MCRUSOE || MEFFICEON || MATOM || MGEODE_LX || X86_64)
-+\tdepends on (MK8 || MK7 || MCORE2 || MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MVIAC3_2 || MVIAC7 || MCRUSOE || MEFFICEON || X86_64 || MATOM || MGEODE_LX)
++\tdepends on (MK8 || MK8_32 || MK7 || MCORE2 || MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MVIAC3_2 || MVIAC7 || MCRUSOE || MEFFICEON || X86_64 || MATOM || MGEODE_LX)
  
  config X86_MINIMUM_CPU_FAMILY
  \tint
  \tdefault "64" if X86_64
 -\tdefault "6" if X86_32 && (MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MVIAC3_2 || MVIAC7 || MEFFICEON || MATOM || MK7)
-+\tdefault "6" if X86_32 && (MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MVIAC3_2 || MVIAC7 || MEFFICEON || MATOM || MCORE2 || MK7 || MK8)
++\tdefault "6" if X86_32 && (MPENTIUM4 || MPENTIUMM || MPENTIUMIII || MPENTIUMII || M686 || MVIAC3_2 || MVIAC7 || MEFFICEON || MATOM || MCORE2 || MK7 || MK8_32)
  \tdefault "5"
 
 '''
-    return data[: marker.start()] + ported_tail + data[makefile:]
+    return head + ported_tail + makefile_body
 
 
 def main() -> int:
