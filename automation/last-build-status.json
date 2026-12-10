@@ -1,14 +1,14 @@
 {
-  "conclusion": "success",
-  "created_at": "2026-12-10T10:20:38Z",
+  "conclusion": "",
+  "created_at": "2026-12-10T15:10:44Z",
   "event": "push",
   "head_branch": "master",
-  "head_sha": "26c304ee66036d08ee43bb5d8aafea3951da1718",
-  "html_url": "https://github.com/zarpon/linux-charcoal-vulcano/actions/runs/48523992228",
+  "head_sha": "bbb0f7df4ce74b8f0a409280afd371edb846759e",
+  "html_url": "https://github.com/zarpon/linux-charcoal-vulcano/actions/runs/48576970290",
   "run_attempt": 1,
-  "run_id": 48523992228,
-  "run_number": 1082,
-  "status": "completed",
-  "updated_at": "2026-12-10T13:03:56Z",
+  "run_id": 48576970290,
+  "run_number": 1084,
+  "status": "queued",
+  "updated_at": "2026-12-10T15:10:44Z",
   "workflow": "Build latest SteamOS Charcoal kernel"
 }
