@@ -265,6 +265,10 @@ def fallback_metadata(
             f"{spec['name']}: local_port and adaptive_port are mutually exclusive"
         )
     if local_port:
+        if spec.get("local_port_fallback_for_native") is False:
+            # The reviewed port is for this foreign source only, not a newly
+            # available native patch with different upstream bytes.
+            return None
         reviewed_version = spec.get("local_port_project_version")
         if (
             selected_project_version is not None
