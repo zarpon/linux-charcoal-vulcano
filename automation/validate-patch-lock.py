@@ -294,7 +294,13 @@ def validate_record(
                 and isinstance(reviewed_version, str)
                 and selected_version != reviewed_version
             )
-            if stale_revision and record.get("fallback") is None:
+            if (
+                origin == "upstream-native"
+                and spec.get("local_port_fallback_for_native") is False
+            ):
+                if record.get("fallback") is not None:
+                    raise ValidationError(f"{name}: native patch must not declare a foreign-source local fallback")
+            elif stale_revision and record.get("fallback") is None:
                 # A source-specific fallback for an older/newer rN revision
                 # must never be attached to the selected native source.
                 # Its absence is safe: a failed native apply will stop the build.
