@@ -340,6 +340,32 @@ class MailboxLocalPortTests(unittest.TestCase):
                     )
 
 
+class FixedHttpSourceTests(unittest.TestCase):
+    def test_unavailable_primary_uses_only_identical_mirror(self):
+        policy_path = ROOT / "automation/resolve-latest-patches-7.2-policy.py"
+        policy_spec = importlib.util.spec_from_file_location("fixed_http_policy", policy_path)
+        policy = importlib.util.module_from_spec(policy_spec)
+        sys.modules[policy_spec.name] = policy
+        policy_spec.loader.exec_module(policy)
+        source = {
+            "name": "firmware_name",
+            "urls": ["https://primary.invalid/file", "https://mirror.invalid/file"],
+            "fixed_source_sha256": hashlib.sha256(PATCH).hexdigest(),
+        }
+        for module, resolve in ((MODULE, MODULE.resolve_http_component),
+                                (policy.RESOLVER.BASE, policy.resolve_http_component_72)):
+            with self.subTest(resolve=resolve.__name__):
+                primary = module.ResolveError("HTTP 503")
+                with mock.patch.object(module, "request_bytes", side_effect=[primary, PATCH]):
+                    result = resolve(source, "7.2.15", None, ROOT)
+                self.assertEqual(result["url"], source["urls"][1])
+                self.assertEqual(result["content_bytes"], PATCH)
+                wrong = PATCH.replace(b"+new", b"+other")
+                with mock.patch.object(module, "request_bytes", side_effect=[primary, wrong]):
+                    with self.assertRaisesRegex(module.ResolveError, "fixed source SHA-256 mismatch"):
+                        resolve(source, "7.2.15", None, ROOT)
+
+
 class OfficialKernelSourceTests(unittest.TestCase):
     @staticmethod
     def config() -> dict[str, object]:

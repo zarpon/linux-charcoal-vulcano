@@ -701,6 +701,18 @@ def resolve_github_component(
     }
 
 
+def verify_fixed_source_digest(spec: dict[str, Any], data: bytes) -> None:
+    """Every URL for a content-pinned HTTP source must serve the same patch."""
+    expected = spec.get("fixed_source_sha256")
+    if expected is None:
+        return
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ResolveError(f"{spec['name']}: invalid fixed_source_sha256")
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected:
+        raise ResolveError(f"fixed source SHA-256 mismatch: expected {expected}, got {actual}")
+
+
 def resolve_http_component(
     spec: dict[str, Any], kernel_version: str, token: str | None, root: Path
 ) -> dict[str, Any]:
@@ -714,6 +726,7 @@ def resolve_http_component(
                 data = decode_mailbox_patch(data)
             if not looks_like_patch(data):
                 raise ResolveError("response is not a patch")
+            verify_fixed_source_digest(spec, data)
             upstream = {
                 "repository": spec.get("repository", url),
                 "path": spec.get("path"),

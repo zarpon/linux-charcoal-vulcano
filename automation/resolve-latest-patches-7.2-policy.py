@@ -65,6 +65,7 @@ def resolve_http_component_72(spec, kernel_version: str, token: str | None, root
                 data = RESOLVER.BASE.decode_mailbox_patch(data)
             if not RESOLVER.BASE.looks_like_patch(data):
                 raise RESOLVER.BASE.ResolveError("response is not a patch")
+            RESOLVER.BASE.verify_fixed_source_digest(spec, data)
             upstream = {
                 "repository": spec.get("repository", url),
                 "path": spec.get("path"),

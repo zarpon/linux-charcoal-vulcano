@@ -73,8 +73,10 @@
       "path": "3000_Support-printing-firmware-info.patch",
       "commit": "3021b587309f85ca8fcc325100983882bfda11e8",
       "urls": [
-        "https://gitweb.gentoo.org/proj/linux-patches.git/plain/3000_Support-printing-firmware-info.patch?id=3021b587309f85ca8fcc325100983882bfda11e8"
-      ]
+        "https://gitweb.gentoo.org/proj/linux-patches.git/plain/3000_Support-printing-firmware-info.patch?id=3021b587309f85ca8fcc325100983882bfda11e8",
+        "https://dev.gentoo.org/~mpagano/genpatches/trunk/7.2/3000_Support-printing-firmware-info.patch"
+      ],
+      "fixed_source_sha256": "4bbf1106fe1203c3bdc41bc1aae4180710217a3a612e1648b8d78020f6cc285a"
     },
     "amd_pstate_epp_boost_kernel_doc": {
       "local_port": null,

@@ -250,11 +250,13 @@
       "target": "latest-firmware-name.patch",
       "source_regex": "0001-always-print-firmware-file-name\\.patch::https://732852\\.bugs\\.gentoo\\.org/attachment\\.cgi\\?id=649432",
       "urls": [
-        "https://gitweb.gentoo.org/proj/linux-patches.git/plain/3000_Support-printing-firmware-info.patch?id=3021b587309f85ca8fcc325100983882bfda11e8"
+        "https://gitweb.gentoo.org/proj/linux-patches.git/plain/3000_Support-printing-firmware-info.patch?id=3021b587309f85ca8fcc325100983882bfda11e8",
+        "https://dev.gentoo.org/~mpagano/genpatches/trunk/7.2/3000_Support-printing-firmware-info.patch"
       ],
       "repository": "gentoo/linux-patches",
       "path": "3000_Support-printing-firmware-info.patch",
-      "commit": "3021b587309f85ca8fcc325100983882bfda11e8"
+      "commit": "3021b587309f85ca8fcc325100983882bfda11e8",
+      "fixed_source_sha256": "4bbf1106fe1203c3bdc41bc1aae4180710217a3a612e1648b8d78020f6cc285a"
     },
     {
       "name": "minstrel_frac",
