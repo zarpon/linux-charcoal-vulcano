@@ -16,9 +16,9 @@ for name, target in (('bore', 'latest-bore.patch'), ('bore_sched_ext_coexistence
     assert spec['always_latest'] is True
     if name == 'bore':
         assert spec['port_for_kernel'] == '7.2.15'
-        assert spec['local_port_project_version'] == '7.0.2'
+        assert spec['local_port_project_version'] == '7.0.3'
         assert spec['local_port_upstream_sha256'] == (
-            'a68ca8c430336be6166f7c3caaf4746f1649a058fc178a4b363b606486e6cbcf'
+            '19ffb753e601d149a672f0dd400cbeff66934b9baf58c96efb067e246a4c7084'
         )
         assert spec['local_port_overlays'] == []
         assert spec['local_port_fallback_for_native'] is False
@@ -33,9 +33,9 @@ for variant in ('patch-source-overrides.json', 'patch-source-overrides-7.2.json'
         assert overrides[key] == components['bore'][key], (variant, key)
 port = root / components['bore']['local_port']
 assert hashlib.sha256(port.read_bytes()).hexdigest() == (
-    'af276d52feb2d17b8a29a4c34f56232a6801772ad49bd9ed39ff5e98c87624ac'
+    '87176adcd9952f724789427b90bbfe1addcb7e7c9caf6ca61e276d9ad19e9ac2'
 )
-assert '#define SCHED_BORE_VERSION  "7.0.2"' in port.read_text()
+assert '#define SCHED_BORE_VERSION  "7.0.3"' in port.read_text()
 subprocess.run(['git', 'apply', '--numstat', str(port)], cwd=root, check=True, capture_output=True)
 
 reference = root / '6.16.12-bore-6.8.0-final.patch'
@@ -53,19 +53,19 @@ def load_module(name, path):
 resolver = load_module('resolve_bore_test', 'resolve-latest-patches.py')
 validator = load_module('validate_bore_test', 'validate-patch-lock.py')
 foreign_pin = components['bore']
-assert resolver.fallback_metadata(foreign_pin, '7.2.15', '7.0.2') is None
-assert resolver.fallback_metadata(foreign_pin, '7.2.16', '7.0.2') is None
+assert resolver.fallback_metadata(foreign_pin, '7.2.15', '7.0.3') is None
+assert resolver.fallback_metadata(foreign_pin, '7.2.16', '7.0.3') is None
 assert resolver.fallback_metadata(
     {k: v for k, v in foreign_pin.items() if k != 'local_port_fallback_for_native'},
-    '7.2.15', '7.0.2',
+    '7.2.15', '7.0.3',
 )['kind'] == 'local-port'
 
 native = {
     'origin': 'upstream-native', 'selection': 'latest-native-series',
-    'kernel_version': '7.2.15', 'project_version': '7.0.2',
+    'kernel_version': '7.2.15', 'project_version': '7.0.3',
     'target': foreign_pin['target'], 'size': 1, 'sha256': 'b' * 64,
     'commit': 'a' * 40, 'url': 'https://example.invalid/native.patch',
-    'path': 'patches/stable/0001-linux7.2.15-bore-7.0.2.patch',
+    'path': 'patches/stable/0001-linux7.2.15-bore-7.0.3.patch',
 }
 validator.validate_record('bore', foreign_pin, native, '7.2.15')
 try:
