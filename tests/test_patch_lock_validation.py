@@ -293,5 +293,17 @@ class PatchLockValidationTests(unittest.TestCase):
             validator.validate(http_port_manifest(), incomplete)
 
 
+class FixedHttpLockTests(unittest.TestCase):
+    def test_lock_checks_manifest_fixed_source_digest(self):
+        spec = {"kind": "http_patch", "target": "latest-firmware-name.patch",
+                "fixed_source_sha256": "a" * 64}
+        record = {"origin": "upstream-fixed", "selection": "first-valid",
+                  "target": spec["target"], "sha256": "a" * 64, "size": 487}
+        validator.validate_record("firmware_name", spec, record, "7.2.15")
+        record["sha256"] = "b" * 64
+        with self.assertRaisesRegex(validator.ValidationError, "fixed source SHA-256"):
+            validator.validate_record("firmware_name", spec, record, "7.2.15")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -238,6 +238,11 @@ def validate_record(
         else:
             raise ValidationError(f"{name}: unknown GitHub selection policy {selection!r}")
     elif kind == "http_patch":
+        expected = spec.get("fixed_source_sha256")
+        if expected is not None:
+            actual = record.get("upstream", {}).get("sha256") if local_port else digest
+            if actual != expected:
+                raise ValidationError(f"{name}: lock differs from the fixed source SHA-256")
         if origin != "upstream-fixed" or selection != "first-valid":
             raise ValidationError(f"{name}: HTTP patch source policy differs from the manifest")
         if local_port and not all(
