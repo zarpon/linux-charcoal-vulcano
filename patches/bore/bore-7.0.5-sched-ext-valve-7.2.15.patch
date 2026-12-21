@@ -1,0 +1,33 @@
+From: Charcoal downstream BORE port
+Subject: [PATCH] Port BORE sched_ext coexistence helper to Valve 7.2.15
+
+Valve-Base: 904927b2f2eda5ba4bc070e0c871d211e0ff39eb
+After: bore-7.0.5-valve-7.2.15.patch
+BORE-Source: patches/additions/0002-sched-ext-coexistence-fix.patch
+BORE-Source-SHA256: cdf138cdb94fcb4e2988bd7d2873a51522fdb7212ec314fde202facaf8210b5c
+
+Use the actual Valve fair.c EOF and the BORE weight helper for both
+the weight and its reciprocal. Preserve CONFIG_SCHED_BORE and reweight ordering.
+
+diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
+index f9833747b4ff5302b3912b3213cb479308fbc68c..aadcfcdd30bcd77d8bb8b08d608848fab1371f17 100644
+--- a/kernel/sched/fair.c
++++ b/kernel/sched/fair.c
+@@ -15929,3 +15929,17 @@ __init void init_sched_fair_class(void)
+ 	zalloc_cpumask_var(&nohz.idle_cpus_mask, GFP_NOWAIT);
+ #endif
+ }
++
++#ifdef CONFIG_SCHED_BORE
++void reweight_task(struct task_struct *p, int prio)
++{
++	struct sched_entity *se = &p->se;
++	struct cfs_rq *cfs_rq = cfs_rq_of(se);
++	struct load_weight *load = &se->load;
++	struct load_weight lw;
++
++	load_weight_of_prio_bore(prio, &lw);
++	reweight_entity(cfs_rq, se, lw.weight);
++	load->inv_weight = lw.inv_weight;
++}
++#endif // CONFIG_SCHED_BORE
