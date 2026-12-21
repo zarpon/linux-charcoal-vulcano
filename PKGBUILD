@@ -227,6 +227,23 @@ prepare() {
       git apply --recount "$prepared_cast"
       python3 "$startdir/automation/port-lru-cast-latest.py" --verify-applied \
         "../$src" "$prepared_cast" "$PWD"
+    elif [[ $src == latest-bore.patch ]]; then
+      git apply --check "../$src" || return 1
+      git apply "../$src" || return 1
+    elif [[ $src == latest-bore-sched-ext-coexistence-fix.patch ]] &&
+         grep -q 'load_weight_of_prio_bore' kernel/sched/bore.c; then
+      # The old upstream shim assumes only NICE_WIDTH weights and uses
+      # obsolete fair.c EOF context. Keep its original bytes in the lock;
+      # apply the reviewed 7.2.15 derivative instead, with no fuzz.
+      if ! printf '%s  %s\n' \
+        'cdf138cdb94fcb4e2988bd7d2873a51522fdb7212ec314fde202facaf8210b5c' "../$src" \
+        | sha256sum --check --status; then
+        echo "ERROR: BORE sched_ext coexistence upstream changed; review the Valve port" >&2
+        return 1
+      fi
+      local bore_sched_ext_port="$startdir/patches/bore/bore-7.0.5-sched-ext-valve-7.2.15.patch"
+      git apply --check "$bore_sched_ext_port" || return 1
+      git apply "$bore_sched_ext_port" || return 1
     elif [[ $src == latest-poc-selector.patch ]]; then
       local adapted_poc="../${src%.patch}-valve-port.patch"
       python3 "$startdir/automation/port-poc-selector.py" \

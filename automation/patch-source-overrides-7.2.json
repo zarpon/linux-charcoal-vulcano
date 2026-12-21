@@ -39,9 +39,9 @@
     "bore": {
       "always_latest": true,
       "port_for_kernel": "7.2.15",
-      "local_port": "patches/bore/bore-7.0.4-valve-7.2.15.patch",
-      "local_port_upstream_sha256": "8efa3adef97aef50c4deb20bc1b02a3bc0535d300a54de78fb7f765c38ecf112",
-      "local_port_project_version": "7.0.4",
+      "local_port": "patches/bore/bore-7.0.5-valve-7.2.15.patch",
+      "local_port_upstream_sha256": "2302541759b5a48eae3ce2387ca515b456fc2b3d0bd1f34f103ee90dfc14e9a6",
+      "local_port_project_version": "7.0.5",
       "local_port_overlays": [],
       "project_version_regex": "(?i)bore-(?P<version>[0-9]+(?:\\.[0-9]+)*(?:(?:-rc|r)[0-9]+)?)\\.patch$",
       "local_port_fallback_for_native": false
