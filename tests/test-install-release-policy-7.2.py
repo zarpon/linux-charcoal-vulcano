@@ -59,6 +59,77 @@ def release(tag: str, *, prerelease: bool, draft: bool = False, zip_count: int =
     }
 
 
+class InstallerRecoveryTests(unittest.TestCase):
+    def run_case(self, stage, tune=0, bootloader=0, packages=0, cache=1, installer=INSTALLER):
+        with tempfile.TemporaryDirectory() as directory:
+            rollback = Path(directory) / "rollback"
+            rollback.mkdir()
+            (rollback / "cached-kernel.pkg.tar.zst").touch()
+            return subprocess.run(
+                ["bash", "-c", r"""
+source "$1"
+WORKDIR=$2
+ROLLBACK_READY=$4
+run_privileged() {
+  case "$1" in
+    /usr/lib/gaming-swap/configure) echo MOCK_TUNE; return "$TUNE_RC" ;;
+    pacman) echo MOCK_RESTORE; return "$PACMAN_RC" ;;
+    *) echo 'Unexpected privileged call' >&2; return 99 ;;
+  esac
+}
+_update_grub() { echo MOCK_BOOTLOADER; return "$GRUB_RC"; }
+case "$3" in
+  installed) finish_installed_kernel ;;
+  failed) report_install_failure ;;
+esac
+""", "installer-test", str(installer), directory, stage, str(cache)],
+                env={**os.environ, "TUNE_RC": str(tune), "GRUB_RC": str(bootloader),
+                     "PACMAN_RC": str(packages)},
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_tuning_failure_does_not_skip_bootloader(self):
+        result = self.run_case("installed", tune=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("MOCK_BOOTLOADER", result.stdout)
+        self.assertIn("bootloader configuration was regenerated, but swap configuration failed", result.stderr)
+        self.assertNotIn("MOCK_RESTORE", result.stdout)
+
+    def test_bootloader_failure_explicitly_warns_against_reboot(self):
+        for tune in (0, 1):
+            with self.subTest(tune=tune):
+                result = self.run_case("installed", tune=tune, bootloader=1)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("do not reboot", result.stderr)
+                self.assertEqual("swap configuration and" in result.stderr, bool(tune))
+                self.assertNotIn("MOCK_RESTORE", result.stdout)
+
+    def test_successful_install_finish_remains_successful(self):
+        result = self.run_case("installed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("MOCK_TUNE", result.stdout)
+        self.assertIn("MOCK_BOOTLOADER", result.stdout)
+
+    def test_rollback_distinguishes_package_and_bootloader_outcomes(self):
+        for bootloader in (0, 1):
+            with self.subTest(bootloader=bootloader):
+                result = self.run_case("failed", bootloader=bootloader)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("MOCK_RESTORE", result.stdout)
+                self.assertIn("MOCK_BOOTLOADER", result.stdout)
+                self.assertIn("previous kernel packages were restored", result.stderr)
+                self.assertEqual("do not reboot" in result.stderr, bool(bootloader))
+
+    def test_failed_package_restore_does_not_claim_recovery(self):
+        for cache, packages in ((0, 0), (1, 1)):
+            with self.subTest(cache=cache, packages=packages):
+                result = self.run_case("failed", packages=packages, cache=cache)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn("MOCK_BOOTLOADER", result.stdout)
+                self.assertNotIn("packages were restored", result.stderr)
+                self.assertIn("do not reboot", result.stderr)
+
+
 class InstallerReleasePolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

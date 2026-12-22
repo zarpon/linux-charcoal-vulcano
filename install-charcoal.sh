@@ -49,7 +49,8 @@ _update_grub() {
   elif command -v update-grub >/dev/null 2>&1; then
     run_privileged update-grub
   else
-    die "No supported bootloader update command found; update the bootloader manually before rebooting"
+    printf 'error: no supported bootloader update command found.\n' >&2
+    return 1
   fi
 }
 
@@ -315,10 +316,40 @@ attempt_rollback() {
   (( ${#rollback_packages[@]} > 0 )) || return 1
   info "Installation failed; attempting to restore the previous kernel packages from pacman cache..."
   if run_privileged pacman -U --noconfirm "${rollback_packages[@]}"; then
-    _update_grub || true
+    # Return a distinct state if the old packages are back but boot setup failed.
+    _update_grub || return 2
     return 0
   fi
   return 1
+}
+
+report_install_failure() {
+  local rollback_status=0
+  attempt_rollback || rollback_status=$?
+  case "$rollback_status" in
+    0) die "SteamOS stable installation failed; previous kernel packages were restored and the bootloader configuration was regenerated" ;;
+    2) die "SteamOS stable installation failed; previous kernel packages were restored, but the bootloader update failed; do not reboot until it is repaired" ;;
+    *) die "SteamOS stable installation failed after kernel removal; do not reboot until a working kernel is installed" ;;
+  esac
+}
+
+finish_installed_kernel() {
+  local tuning_failed=0
+  info "Ensuring persistent zswap and /home swapfile migration completed..."
+  run_privileged /usr/lib/gaming-swap/configure || tuning_failed=1
+
+  # Kernel packages were installed successfully. Do not leave stale boot entries
+  # solely because the independent tuning step failed.
+  info "Updating the bootloader configuration..."
+  if ! _update_grub; then
+    if (( tuning_failed )); then
+      die "Kernel packages are installed, but swap configuration and the bootloader update failed; do not reboot until the bootloader is repaired"
+    fi
+    die "Kernel packages are installed, but the bootloader update failed; do not reboot until it is repaired"
+  fi
+  if (( tuning_failed )); then
+    die "Kernel packages are installed and the bootloader configuration was regenerated, but swap configuration failed"
+  fi
 }
 
 fetch_release_metadata() {
@@ -420,17 +451,10 @@ main() {
 
   info "Installing verified Charcoal SteamOS stable ${release_tag}..."
   if ! run_privileged pacman -U --noconfirm "${packages[@]}"; then
-    if attempt_rollback; then
-      die "SteamOS stable installation failed; previous kernel packages were restored"
-    fi
-    die "SteamOS stable installation failed after kernel removal; do not reboot until a working kernel is installed"
+    report_install_failure
   fi
 
-  info "Ensuring persistent zswap and /home swapfile migration completed..."
-  run_privileged /usr/lib/gaming-swap/configure
-
-  info "Updating the bootloader configuration..."
-  _update_grub
+  finish_installed_kernel
   info "Charcoal SteamOS stable ${release_tag} installed successfully. Reboot, then verify with: uname -r"
   info "ZRAM is disabled persistently; ZSTD zswap uses a swapfile on /home sized to 100% of MemTotal. Reboot to verify the settings."
 }
