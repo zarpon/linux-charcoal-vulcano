@@ -110,6 +110,11 @@ class InstallerReleasePolicyTests(unittest.TestCase):
         result = self.run_selector(release(tag, prerelease=False))
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_accepts_official_3910_stable_release(self):
+        tag = "charcoal-7.2.15.valve.stable3.9.3.cc2-r1082"
+        result = self.run_selector(release(tag, prerelease=False))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_refuses_unrecognized_or_malformed_valve_revisions(self):
         for revision in ("1preview", "1nofrl.2", ".1", "1..2", "1."):
             with self.subTest(revision=revision):

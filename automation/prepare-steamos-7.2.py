@@ -158,6 +158,9 @@ def newest_package(packages: Iterable[NeptunePackage], *, allow_prerelease: bool
 
 
 def package_version_to_tag(pkgver: str) -> str:
+    stable = re.fullmatch(r"(\d+\.\d+\.\d+)\.valve\.(stable\d+\.\d+)\.(\d+)", pkgver)
+    if stable:
+        return f"{stable[1]}-valve-{stable[2]}-{stable[3]}"
     tokens = pkgver.split(".")
     if len(tokens) < 3 or not all(token.isdigit() for token in tokens[:3]):
         raise PrepareError(f"unsupported linux-neptune-72 version: {pkgver}")

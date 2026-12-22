@@ -326,8 +326,9 @@ class CastNofrlPortTests(unittest.TestCase):
     def test_distinct_exact_target_selects_context_without_changing_cast_hunks(self):
         records = cast_port.reviewed_targets()
         self.assertEqual({r['target']['tag'] for r in records.values()},
-                         {'7.2.7-valve2', '7.2.15-valve1nofrl'})
-        before, after = [cast_port.load_port(r) for r in records.values()]
+                         {'7.2.7-valve2', '7.2.15-valve1nofrl', '7.2.15-valve-stable3.9-3'})
+        before, after, stable = [cast_port.load_port(r) for r in records.values()]
+        self.assertEqual(stable, after)
         old_context = b" \tpsi_account_irqtime(rq, donor, NULL);\n"
         new_context = b" \tpsi_account_irqtime(rq, curr, NULL);\n"
         self.assertEqual(before.count(old_context), 1)

@@ -58,6 +58,17 @@ class StableTrackingTests(unittest.TestCase):
         with self.assertRaisesRegex(check['ValidationError'], 'exact Valve package tag'):
             check['validate_kernel'](manifest, {'kernel': dict(entry, tag='7.2.15-valve1')})
 
+    def test_official_3910_dotted_stable_revision_maps_to_exact_valve_tag(self):
+        manifest, _, record = MODULE.prepare(
+            metadata('3.9.10'), 'linux-neptune-72 7.2.15.valve.stable3.9.3-1\n', {}, {})
+        tag = '7.2.15-valve-stable3.9-3'
+        self.assertEqual(record['tag'], tag)
+        self.assertEqual(record['package']['filename'],
+                         'linux-neptune-72-7.2.15.valve.stable3.9.3-1.src.tar.gz')
+        self.assertEqual(manifest['kernel_source']['preferred_tag'], tag)
+        self.assertEqual(re.fullmatch(manifest['kernel_source']['tag_regex'], tag)['version'],
+                         '7.2.15')
+
     def test_unknown_suffixes_are_not_interpreted_as_stable_flavors(self):
         for suffix in ('nofrlbeta1', 'beta1', 'rc1', 'nofrl/elsewhere', 'foobar'):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):

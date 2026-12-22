@@ -96,6 +96,15 @@ def load_manifest(path: Path | None = None) -> dict:
 
 def reviewed_targets() -> dict[str, dict]:
     records = [load_manifest(path) for path in (VALVE_MANIFEST, VALVE_NOFRL_MANIFEST)]
+    # SteamOS 3.9.10's exact tag carries identical include/, kernel/ and mm/
+    # Git trees to valve1nofrl. The existing per-file before/after hashes and
+    # strict application checks still run for this independently named target.
+    stable_3910 = dict(records[1], target={
+        'repository': 'evlaV/linux-integration',
+        'tag': '7.2.15-valve-stable3.9-3',
+        'commit': '113d0e79f3b2c19a79e76f2ac100b84e88067821',
+    })
+    records.append(stable_3910)
     by_commit = {record['target']['commit']: record for record in records}
     if len(by_commit) != len(records):
         raise RuntimeError('ambiguous CAST port target')
@@ -203,6 +212,8 @@ def reviewed_valve_cast_port(source: bytes, tree: Path, output: Path) -> str:
         raise RuntimeError('complete CAST Valve port does not apply strictly: ' + result.stderr)
     version, flavor = record['target']['tag'].split('-', 1)
     target = f'{version}-nofrl' if flavor.endswith('nofrl') else version
+    if flavor.startswith('valve-stable'):
+        target = f'{version}-{flavor}'
     return f"reviewed-valve-{target}-cast-{record['project_version']}-strict"
 
 

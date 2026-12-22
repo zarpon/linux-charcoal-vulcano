@@ -23,9 +23,10 @@ SPEC.loader.exec_module(SOURCE)
 STABLE_URL = 'https://steamdeck-atomupd.steamos.cloud/meta/holo/steamos/amd64/steamdeck/stable.json'
 IMAGES_URL = 'https://steamdeck-images.steamos.cloud/'
 SOURCES_URL = 'https://steamdeck-packages.steamos.cloud/archlinux-mirror/sources/'
-# Valve's 3.9.8 stable manifest uses a 'nofrl' flavor. Preserve it in both
-# the Arch version and the exact Git tag; never substitute the unflavored tag.
-VALVE_STABLE_REVISION = r'[0-9]+(?:nofrl|(?:\.[0-9]+)*)'
+# The image package uses dots where the exact Valve tag uses hyphens.
+NUMERIC_VALVE_REVISION = r'[0-9]+(?:nofrl|(?:\.[0-9]+)*)'
+PACKAGE_VALVE_REVISION = rf'(?:{NUMERIC_VALVE_REVISION}|\.stable[0-9]+\.[0-9]+\.[0-9]+)'
+TAG_VALVE_REVISION = rf'(?:{NUMERIC_VALVE_REVISION}|-stable[0-9]+\.[0-9]+-[0-9]+)'
 
 
 def stable_image(metadata: dict) -> dict:
@@ -54,7 +55,7 @@ def kernel_package(packages: str) -> tuple[str, str, str]:
         fields = line.split()
         if len(fields) != 2 or not re.fullmatch(r'linux-neptune-\d+', fields[0]):
             continue
-        match = re.fullmatch(rf'(\d+\.\d+\.\d+\.valve{VALVE_STABLE_REVISION})-(\d+)', fields[1])
+        match = re.fullmatch(rf'(\d+\.\d+\.\d+\.valve{PACKAGE_VALVE_REVISION})-(\d+)', fields[1])
         if not match:
             raise ValueError(f'unsupported stable kernel package: {line}')
         series = '.'.join(match[1].split('.')[:2])
@@ -79,7 +80,7 @@ def prepare(metadata: dict, package_list: str, base: dict, overrides: dict) -> t
     manifest['kernel_source'] = {
         'repository': 'evlaV/linux-integration', 'series': series,
         'preferred_tag': package.tag, 'allow_prerelease': False,
-        'tag_regex': rf'(?P<version>{re.escape(series)}\.\d+)-valve(?P<valve>{VALVE_STABLE_REVISION})',
+        'tag_regex': rf'(?P<version>{re.escape(series)}\.\d+)-valve(?P<valve>{TAG_VALVE_REVISION})',
     }
     policy = json.loads(json.dumps(overrides))
     for group in ('components', 'auxiliary_components'):

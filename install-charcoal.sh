@@ -101,10 +101,10 @@ def checked_asset(asset, expected, tag):
         raise SystemExit(f"Refusing asset outside {repository} release {tag}: {url}")
     return url
 
-# Keep Valve revisions in sync with VALVE_STABLE_REVISION in prepare-steamos-stable.py.
+# Keep Valve revisions in sync with PACKAGE_VALVE_REVISION in prepare-steamos-stable.py.
 pattern = re.compile(
     re.escape(tag_prefix)
-    + r"([0-9]+)\.([0-9]+)\.[0-9]+\.valve[0-9]+(?:nofrl|(?:\.[0-9]+)*)\.cc[0-9]+-r[0-9]+"
+    + r"([0-9]+)\.([0-9]+)\.[0-9]+\.valve(?:[0-9]+(?:nofrl|(?:\.[0-9]+)*)|\.stable[0-9]+\.[0-9]+\.[0-9]+)\.cc[0-9]+-r[0-9]+"
 )
 
 def stable_tag(tag):
