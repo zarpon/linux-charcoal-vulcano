@@ -58,6 +58,7 @@ def adapt_reviewed_contexts(patch: str, tree: Path) -> tuple[str, list[str]]:
 
 ROOT = Path(__file__).resolve().parents[1]
 VALVE_MANIFEST = ROOT / 'patches/ports/lru-cast-v0.3.0-valve-7.2.7.json'
+VALVE_STABLE_MANIFEST = ROOT / 'patches/ports/lru-cast-v0.3.1-valve-7.2.15-stable39.json'
 VALVE_NOFRL_MANIFEST = ROOT / 'patches/ports/lru-cast-v0.3.0-valve-7.2.15-nofrl.json'
 
 
@@ -96,26 +97,39 @@ def load_manifest(path: Path | None = None) -> dict:
 
 def reviewed_targets() -> dict[str, dict]:
     records = [load_manifest(path) for path in (VALVE_MANIFEST, VALVE_NOFRL_MANIFEST)]
-    # SteamOS 3.9.10's exact tag carries identical include/, kernel/ and mm/
-    # Git trees to valve1nofrl. The existing per-file before/after hashes and
-    # strict application checks still run for this independently named target.
-    stable_3910 = dict(records[1], target={
-        'repository': 'evlaV/linux-integration',
-        'tag': '7.2.15-valve-stable3.9-3',
-        'commit': '113d0e79f3b2c19a79e76f2ac100b84e88067821',
-    })
-    records.append(stable_3910)
+    records.append(load_manifest(VALVE_STABLE_MANIFEST))
     by_commit = {record['target']['commit']: record for record in records}
     if len(by_commit) != len(records):
         raise RuntimeError('ambiguous CAST port target')
     return by_commit
 
 
-def load_port(record: dict) -> bytes:
+def load_port(record: dict, source: bytes | None = None) -> bytes:
     spec = record['port']
     port = (ROOT / spec['path']).read_bytes()
     context = spec.get('context')
-    if context is not None:
+    if context == 'valve-stable-cast-031':
+        if source is None or digest(source) != record['upstream']['sha256']:
+            raise RuntimeError('unreviewed CAST upstream source SHA for SteamOS stable')
+        base = load_port(load_manifest(VALVE_NOFRL_MANIFEST))
+        if digest(base) != spec['base_sha256']:
+            raise RuntimeError('unauthenticated CAST Valve base port')
+        text = base.decode('utf-8')
+        upstream = patch_sections(source.decode('utf-8'))
+        # These are complete upstream files, not selective hunks.
+        for name in ('mm/lru_cast/policy/ring.c', 'mm/lru_cast/version.h'):
+            old = patch_sections(text)[name]
+            text = text.replace(old, upstream[name], 1)
+        old = patch_sections(text)['mm/rmap.c']
+        new = old.replace('@@ -981,6 +981,9 ', '@@ -981,6 +981,10 ').replace(
+            '+\t\t} else if (lru_cast_enabled() && pvmw.pte) {',
+            '+\t\t} else if (lru_cast_enabled() && pvmw.pte &&\n'
+            '+\t\t\t   pte_present(ptep_get(pvmw.pte))) {')
+        text = text.replace(old, new, 1)
+        port = ('From: CAST upstream and Charcoal Valve port\n'
+                'Subject: [PATCH] Port LRU CAST 0.3.1 to SteamOS stable 7.2.15\n\n'
+                + text[text.index('diff --git '):]).encode('utf-8')
+    elif context is not None:
         if (context != 'valve-sched-tick-curr'
                 or digest(port) != spec.get('base_sha256')):
             raise RuntimeError('unknown CAST Valve context or unauthenticated base port')
@@ -192,10 +206,10 @@ def reviewed_valve_cast_port(source: bytes, tree: Path, output: Path) -> str:
         raise RuntimeError('Valve kernel tree commit changed; re-review required')
     if digest(source) != record['upstream']['sha256']:
         raise RuntimeError('unreviewed CAST upstream source SHA; refresh the complete Valve port')
-    bundled = (ROOT / record['upstream']['bundled_path']).read_bytes()
-    if bundled != source:
+    bundled_path = record['upstream'].get('bundled_path')
+    if bundled_path and (ROOT / bundled_path).read_bytes() != source:
         raise RuntimeError('bundled full CAST upstream source changed')
-    port = load_port(record)
+    port = load_port(record, source)
     original_core = cast_core_additions(source.decode('utf-8'))
     port_core = cast_core_additions(port.decode('utf-8'))
     if len(original_core) != record['port']['core_files'] or original_core != port_core:
