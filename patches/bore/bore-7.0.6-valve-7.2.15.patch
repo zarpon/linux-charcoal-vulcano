@@ -1,3 +1,4 @@
+From: Charcoal kernel maintainers
 Subject: [PATCH] Port BORE 7.0.6 to the exact Valve 7.2.15 scheduler
 
 Source: firelzrd/bore-scheduler 84da188d86c5a055f6c913b737dec1093d93ae84

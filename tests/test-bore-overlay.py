@@ -33,7 +33,7 @@ for variant in ('patch-source-overrides.json', 'patch-source-overrides-7.2.json'
         assert overrides[key] == components['bore'][key], (variant, key)
 port = root / components['bore']['local_port']
 assert hashlib.sha256(port.read_bytes()).hexdigest() == (
-    '24bf6dc43d1267a5896e41ff18005240a6d8433d6be13dc5eb2aa59a0313a306'
+    'e725dbe6bdee38193b2ec6ba7d6f2a9462c4c4b7a3bc3ef0d14622de1ba8ad21'
 )
 port_text = port.read_text()
 assert '#define SCHED_BORE_VERSION  "7.0.6"' in port_text
@@ -78,6 +78,7 @@ def load_module(name, path):
 
 resolver = load_module('resolve_bore_test', 'resolve-latest-patches.py')
 validator = load_module('validate_bore_test', 'validate-patch-lock.py')
+assert resolver.looks_like_patch(port.read_bytes()), 'BORE port must pass the CI resolver format gate'
 foreign_pin = components['bore']
 assert resolver.fallback_metadata(foreign_pin, '7.2.15', '7.0.6') is None
 assert resolver.fallback_metadata(foreign_pin, '7.2.16', '7.0.6') is None
