@@ -33,7 +33,7 @@ for variant in ('patch-source-overrides.json', 'patch-source-overrides-7.2.json'
         assert overrides[key] == components['bore'][key], (variant, key)
 port = root / components['bore']['local_port']
 assert hashlib.sha256(port.read_bytes()).hexdigest() == (
-    'caac0b52083cadf8a6f61c9259bfda5b27db5aaa60637ee84dcf512cba274229'
+    '365e1e35c131e0ae5faee1b11af118fd6db09fee22b9b28cb9a79129407ef236'
 )
 port_text = port.read_text()
 assert '#define SCHED_BORE_VERSION  "7.1.0"' in port_text

@@ -273,10 +273,10 @@ index b1f1a36..f95a7b3 100644
 +obj-$(CONFIG_SCHED_BORE) += bore.o
 diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c
 new file mode 100644
-index 0000000..4b57795
+index 0000000..b7e2f735b25ec700c3ad397690852ae9051b6b9d
 --- /dev/null
 +++ b/kernel/sched/bore.c
-@@ -0,0 +1,732 @@
+@@ -0,0 +1,743 @@
 +/*
 + *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler
 + *  Copyright (C) 2021-2025 Masahito Suzuki <firelzrd@gmail.com>
@@ -885,20 +885,31 @@ index 0000000..4b57795
 +	} ring[BORE_SEQ_RING];
 +};
 +
++/* Clang requires the prefetch locality to be a literal. */
++static __always_inline void bore_prefetch_read(const void *addr, int locality)
++{
++	switch (locality) {
++	case 0: __builtin_prefetch(addr, 0, 0); break;
++	case 1: __builtin_prefetch(addr, 0, 1); break;
++	case 2: __builtin_prefetch(addr, 0, 2); break;
++	case 3: __builtin_prefetch(addr, 0, 3); break;
++	}
++}
++
 +static __always_inline void bore_seq_prefetch(struct pid *pid, const int locality) {
 +	struct hlist_node *first = rcu_dereference(hlist_first_rcu(&pid->tasks[PIDTYPE_PID]));
 +	struct task_struct *p;
 +
 +	if (!first) return;
 +	p = hlist_entry(first, struct task_struct, pid_links[PIDTYPE_PID]);
-+	__builtin_prefetch(&p->thread_info, 0, locality);
-+	__builtin_prefetch(&p->prio, 0, locality);
-+	__builtin_prefetch(&p->bore, 0, locality);
-+	__builtin_prefetch(&p->policy, 0, locality);
-+	__builtin_prefetch(&p->exit_state, 0, locality);
-+	__builtin_prefetch(&p->pid_links[PIDTYPE_PID], 0, locality);
-+	__builtin_prefetch(&p->thread_pid, 0, locality);
-+	__builtin_prefetch(&p->comm, 0, locality);
++	bore_prefetch_read(&p->thread_info, locality);
++	bore_prefetch_read(&p->prio, locality);
++	bore_prefetch_read(&p->bore, locality);
++	bore_prefetch_read(&p->policy, locality);
++	bore_prefetch_read(&p->exit_state, locality);
++	bore_prefetch_read(&p->pid_links[PIDTYPE_PID], locality);
++	bore_prefetch_read(&p->thread_pid, locality);
++	bore_prefetch_read(&p->comm, locality);
 +}
 +
 +static struct task_struct *bore_seq_get(struct seq_file *m, loff_t *pos) {
