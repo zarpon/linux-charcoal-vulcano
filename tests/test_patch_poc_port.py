@@ -383,5 +383,22 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
                     module.adapt_patch(corrupted)
 
 
+class PocV302ContextTests(unittest.TestCase):
+    def test_new_context_requires_exact_source_and_preserves_edits(self):
+        from unittest.mock import patch
+        import hashlib
+        valve = module.POC_V302_72_CONTEXT.read_text()
+        upstream = valve.replace("7.2-rc1-poc-selector-v3.0.2", "7.3.10-poc-selector-v3.0.2")
+        upstream = upstream.replace("@@ -816,6 +816,26 @@", "@@ -814,6 +814,26 @@")
+        with self.assertRaisesRegex(module.PortError, "unreviewed POC"):
+            module.reviewed_v302_valve_context(upstream)
+        with patch.object(module, "POC_V302_7310_SHA256", hashlib.sha256(upstream.encode()).hexdigest()):
+            self.assertEqual(module.reviewed_v302_valve_context(upstream), valve)
+        changed = upstream.replace("+struct poc_sync {", "+struct poc_sync_changed {", 1)
+        self.assertNotEqual(changed, upstream)
+        with patch.object(module, "POC_V302_7310_SHA256", hashlib.sha256(changed.encode()).hexdigest()):
+            with self.assertRaisesRegex(module.PortError, "complete upstream edits"):
+                module.reviewed_v302_valve_context(changed)
+
 if __name__ == "__main__":
     unittest.main()
