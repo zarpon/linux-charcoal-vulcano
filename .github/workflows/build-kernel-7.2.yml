@@ -146,7 +146,11 @@ jobs:
           }
           assert set(lock['components']) == expected
           assert lock['components']['zram_ir']['origin'] == 'local-port'
-          assert lock['components']['zram_ir']['path'] == '0001-linux7.2-zram-ir-1.2.patch'
+          zram = lock['components']['zram_ir']
+          zram_policy = json.loads(Path('automation/patch-source-overrides-7.2.json').read_text())['components']['zram_ir']
+          assert zram['path'] == zram_policy['local_port'], zram
+          assert zram['upstream']['project_version'] == zram_policy['local_port_project_version'], zram
+          assert zram['upstream']['sha256'] == zram_policy['local_port_upstream_sha256'], zram
           allowed_origins = {
               'upstream-native', 'upstream-kernel-agnostic',
               'local-port', 'adaptive-port', 'upstream-fixed',
