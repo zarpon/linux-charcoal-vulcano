@@ -231,7 +231,7 @@ prepare() {
       git apply --check "../$src" || return 1
       git apply "../$src" || return 1
     elif [[ $src == latest-bore-sched-ext-coexistence-fix.patch ]] &&
-         grep -q 'load_weight_of_prio_bore' kernel/sched/bore.c; then
+         grep -Eq '(^|[[:space:]])(load_weight_of_prio_bore|bore_load_weight)\(' kernel/sched/bore.c; then
       # The old upstream shim assumes only NICE_WIDTH weights and uses
       # obsolete fair.c EOF context. Keep its original bytes in the lock;
       # apply the reviewed 7.2.15 derivative instead, with no fuzz.
@@ -242,6 +242,10 @@ prepare() {
         return 1
       fi
       local bore_sched_ext_port="$startdir/patches/bore/bore-7.0.5-sched-ext-valve-7.2.15.patch"
+      if grep -q '^void bore_load_weight(' kernel/sched/bore.c; then
+        grep -Fq 'SCHED_BORE_VERSION  "7.1.0"' include/linux/sched/bore.h || return 1
+        bore_sched_ext_port="$startdir/patches/bore/bore-7.1.0-sched-ext-valve-7.2.15.patch"
+      fi
       git apply --check "$bore_sched_ext_port" || return 1
       git apply "$bore_sched_ext_port" || return 1
     elif [[ $src == latest-poc-selector.patch ]]; then

@@ -9,6 +9,7 @@ Unreviewed source shapes are rejected instead of falling back to an older patch.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import subprocess
 from pathlib import Path
@@ -400,7 +401,47 @@ def reviewed_sched_field_hunk(text,s,e):
     if candidate is None: raise PortError("reviewed rq::poc_idle_committed hunk was not found")
     return candidate
 
+POC_V302_7310_SHA256 = "e3aff1dd092afaf014ac1691ad3e7b580fbfe68734a04139c0bfdda7ac5a0087"
+POC_V302_72_SHA256 = "5c103adcd525c5552be9d665d96110d0da7fb26701ba2968cac74f612d420d15"
+POC_V302_72_CONTEXT = (Path(__file__).resolve().parents[1] / "patches/upstream"
+                       / "0001-7.2-rc1-poc-selector-v3.0.2.patch")
+
+
+def changed_lines_by_file(text):
+    """Compare all edited lines and file modes, ignoring only context and offsets."""
+    result = {}
+    for section in re.split(r"(?m)(?=^diff --git )", text)[1:]:
+        lines = section.splitlines()
+        name = lines[0]
+        if name in result:
+            raise PortError("duplicate POC file section")
+        edits = tuple(line for line in lines[1:] if (
+            line.startswith(("+", "-", "new file mode ", "deleted file mode ",
+                             "old mode ", "new mode ", "rename "))
+            and not line.startswith(("+++ ", "--- ", "-- "))))
+        result[name] = edits
+    return result
+
+
+def reviewed_v302_valve_context(text):
+    subject = "Subject: [PATCH] 7.3.10-poc-selector-v3.0.2"
+    if subject not in text.splitlines():
+        return text
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != POC_V302_7310_SHA256:
+        raise PortError("unreviewed POC v3.0.2 Linux 7.3.10 source")
+    data = POC_V302_72_CONTEXT.read_bytes()
+    if hashlib.sha256(data).hexdigest() != POC_V302_72_SHA256:
+        raise PortError("reviewed POC v3.0.2 Valve context changed")
+    # Same author's release; only Linux context was removed for the EOL 7.2
+    # variant. Never replace or omit any upstream edit while rebasing.
+    valve = data.decode("utf-8")
+    if changed_lines_by_file(text) != changed_lines_by_file(valve):
+        raise PortError("POC 7.2 context does not preserve the complete upstream edits")
+    return valve
+
+
 def adapt_patch(text, fair_source=None, sched_header=None, include_source=None):
+    text = reviewed_v302_valve_context(text)
     s,e=section_bounds(text,SECTION_HEADER,"kernel/sched/sched.h"); h,n,body=reviewed_sched_field_hunk(text,s,e)
     field=CURRENT_ADDITIONS if CURRENT_ADDITIONS in body else LEGACY_ADDITIONS
 
