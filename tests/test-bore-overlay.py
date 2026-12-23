@@ -16,9 +16,9 @@ for name, target in (('bore', 'latest-bore.patch'), ('bore_sched_ext_coexistence
     assert spec['always_latest'] is True
     if name == 'bore':
         assert spec['port_for_kernel'] == '7.2.15'
-        assert spec['local_port_project_version'] == '7.1.0'
+        assert spec['local_port_project_version'] == '7.1.0r2'
         assert spec['local_port_upstream_sha256'] == (
-            'cd3288b8a66688a8bef4e6512d7ed3a89a6669b40ffbd9b54d33a9335d0af94b'
+            '8cf3a107a040c47692c2836e71c914268d352f091b13ba207ede575c8bd77315'
         )
         assert spec['local_port_overlays'] == []
         assert spec['local_port_fallback_for_native'] is False
@@ -33,9 +33,14 @@ for variant in ('patch-source-overrides.json', 'patch-source-overrides-7.2.json'
         assert overrides[key] == components['bore'][key], (variant, key)
 port = root / components['bore']['local_port']
 assert hashlib.sha256(port.read_bytes()).hexdigest() == (
-    '365e1e35c131e0ae5faee1b11af118fd6db09fee22b9b28cb9a79129407ef236'
+    'd52c7ba9bca340868576839ab8f7db5cafdcb6bfdf1583a2cb927b6a2b29f868'
 )
 port_text = port.read_text()
+# The upstream r2 patch metadata advances; the upstream runtime version macro does not.
+assert 'bore_prefetch_read' not in port_text
+assert 'prefetcht0 %0' in port_text and 'prefetcht2 %0' in port_text
+assert '__builtin_prefetch(addr, 0, 3)' in port_text
+assert '__builtin_prefetch(addr, 0, 1)' in port_text
 assert '#define SCHED_BORE_VERSION  "7.1.0"' in port_text
 for marker in ('bore_run(task_of(curr), delta_exec)', 'bore_sleep(p, flags, rq_clock(rq))',
                'bore_wake(task_of(se))', 'bore_yield(curr)', 'bore_switched_to_fair(p)',
@@ -77,18 +82,19 @@ validator = load_module('validate_bore_test', 'validate-patch-lock.py')
 assert resolver.looks_like_patch(port.read_bytes()), 'BORE port must pass the CI resolver format gate'
 foreign_pin = components['bore']
 assert resolver.fallback_metadata(foreign_pin, '7.2.15', '7.1.0') is None
-assert resolver.fallback_metadata(foreign_pin, '7.2.16', '7.1.0') is None
+assert resolver.fallback_metadata(foreign_pin, '7.2.16', '7.1.0r2') is None
+assert resolver.fallback_metadata(foreign_pin, '7.2.15', '7.1.0r2') is None
 assert resolver.fallback_metadata(
     {k: v for k, v in foreign_pin.items() if k != 'local_port_fallback_for_native'},
-    '7.2.15', '7.1.0',
+    '7.2.15', '7.1.0r2',
 )['kind'] == 'local-port'
 
 native = {
     'origin': 'upstream-native', 'selection': 'latest-native-series',
-    'kernel_version': '7.2.15', 'project_version': '7.1.0',
+    'kernel_version': '7.2.15', 'project_version': '7.1.0r2',
     'target': foreign_pin['target'], 'size': 1, 'sha256': 'b' * 64,
     'commit': 'a' * 40, 'url': 'https://example.invalid/native.patch',
-    'path': 'patches/stable/0001-linux7.2.15-bore-7.1.0.patch',
+    'path': 'patches/stable/0001-linux7.2.15-bore-7.1.0r2.patch',
 }
 validator.validate_record('bore', foreign_pin, native, '7.2.15')
 try:

@@ -329,14 +329,17 @@ class CastNofrlPortTests(unittest.TestCase):
                          {'7.2.7-valve2', '7.2.15-valve1nofrl', '7.2.15-valve-stable3.9-3'})
         historical, nofrl, stable = records.values()
         before, after = map(cast_port.load_port, (historical, nofrl))
-        self.assertEqual(stable['project_version'], '0.3.1')
+        self.assertEqual(stable['project_version'], '0.3.2')
         self.assertEqual(stable['port']['base_sha256'], cast_port.digest(after))
         with self.assertRaisesRegex(RuntimeError, 'unreviewed CAST upstream source SHA'):
             cast_port.load_port(stable, b'wrong upstream source')
         self.assertEqual(set(stable['files']), set(nofrl['files']))
         changed = {f for f in stable['files']
                    if stable['files'][f]['after_sha256'] != nofrl['files'][f]['after_sha256']}
-        self.assertEqual(changed, {'mm/lru_cast/policy/ring.c', 'mm/lru_cast/version.h', 'mm/rmap.c'})
+        self.assertEqual(changed, {'mm/lru_cast/core/prefetch.h', 'mm/lru_cast/policy/ring.c',
+                                   'mm/lru_cast/version.h', 'mm/rmap.c'})
+        self.assertEqual(stable['upstream']['sha256'],
+                         '2e72018c79844bf169608928e5d6e159ab2b8f9ea49c6218d60be3d1ff9f3ecd')
         old_context = b" \tpsi_account_irqtime(rq, donor, NULL);\n"
         new_context = b" \tpsi_account_irqtime(rq, curr, NULL);\n"
         self.assertEqual(before.count(old_context), 1)

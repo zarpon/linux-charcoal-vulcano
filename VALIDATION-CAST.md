@@ -145,3 +145,25 @@ or another failure. This change does not claim to have inspected device logs
 or installed a replacement kernel. The isolated regression above exercises the affected
 memcg lifecycle, but hardware testing and the previous-boot logs are still
 needed to connect this defect to the reported reboot.
+
+## SteamOS 3.9 stable refresh: CAST 0.3.2 and BORE 7.1.0r2
+
+For `7.2.15-valve-stable3.9-3` (Valve commit
+`113d0e79f3b2c19a79e76f2ac100b84e88067821`), use the latest reviewed
+[CAST 0.3.2 manifest](patches/ports/lru-cast-v0.3.2-valve-7.2.15-stable39.json).
+The upstream CAST 7.3.10 patch changes only the prefetch header and version
+header relative to 0.3.1. Both complete files are carried byte for byte.
+The 25 integration files, including the memcg reparent hook and the
+present-PTE guard, remain identical to the 0.3.1 stable port. The full
+83-file preimage/postimage check remains mandatory.
+
+BORE 7.1.0r2 retains the Valve scheduler context and priority clamp. Its
+native x86-64 prefetch implementation supersedes the earlier local Clang
+prefetch workaround; other architectures retain literal builtin locality
+hints. The unchanged coexistence shim still applies after BORE. Selection
+records the upstream revision `7.1.0r2`, while the upstream C version macro
+remains `7.1.0`.
+
+The three patches were applied in order to a clean checkout of the exact
+Valve commit with strict context checks. This validates integration,
+not a full compilation or a hardware boot.
