@@ -58,7 +58,7 @@ def adapt_reviewed_contexts(patch: str, tree: Path) -> tuple[str, list[str]]:
 
 ROOT = Path(__file__).resolve().parents[1]
 VALVE_MANIFEST = ROOT / 'patches/ports/lru-cast-v0.3.0-valve-7.2.7.json'
-VALVE_STABLE_MANIFEST = ROOT / 'patches/ports/lru-cast-v0.3.1-valve-7.2.15-stable39.json'
+VALVE_STABLE_MANIFEST = ROOT / 'patches/ports/lru-cast-v0.3.2-valve-7.2.15-stable39.json'
 VALVE_NOFRL_MANIFEST = ROOT / 'patches/ports/lru-cast-v0.3.0-valve-7.2.15-nofrl.json'
 
 
@@ -108,7 +108,7 @@ def load_port(record: dict, source: bytes | None = None) -> bytes:
     spec = record['port']
     port = (ROOT / spec['path']).read_bytes()
     context = spec.get('context')
-    if context == 'valve-stable-cast-031':
+    if context == 'valve-stable-cast-032':
         if source is None or digest(source) != record['upstream']['sha256']:
             raise RuntimeError('unreviewed CAST upstream source SHA for SteamOS stable')
         base = load_port(load_manifest(VALVE_NOFRL_MANIFEST))
@@ -117,7 +117,8 @@ def load_port(record: dict, source: bytes | None = None) -> bytes:
         text = base.decode('utf-8')
         upstream = patch_sections(source.decode('utf-8'))
         # These are complete upstream files, not selective hunks.
-        for name in ('mm/lru_cast/policy/ring.c', 'mm/lru_cast/version.h'):
+        for name in ('mm/lru_cast/core/prefetch.h', 'mm/lru_cast/policy/ring.c',
+                     'mm/lru_cast/version.h'):
             old = patch_sections(text)[name]
             text = text.replace(old, upstream[name], 1)
         old = patch_sections(text)['mm/rmap.c']
@@ -127,7 +128,7 @@ def load_port(record: dict, source: bytes | None = None) -> bytes:
             '+\t\t\t   pte_present(ptep_get(pvmw.pte))) {')
         text = text.replace(old, new, 1)
         port = ('From: CAST upstream and Charcoal Valve port\n'
-                'Subject: [PATCH] Port LRU CAST 0.3.1 to SteamOS stable 7.2.15\n\n'
+                'Subject: [PATCH] Port LRU CAST 0.3.2 to SteamOS stable 7.2.15\n\n'
                 + text[text.index('diff --git '):]).encode('utf-8')
     elif context is not None:
         if (context != 'valve-sched-tick-curr'
