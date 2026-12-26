@@ -18,6 +18,9 @@ SECTION_HEADER = "diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h\n"
 FAIR_SECTION_HEADER = "diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c\n"
 LEGACY_ADDITIONS = "+#ifdef CONFIG_SCHED_POC_SELECTOR\n+\tunsigned int\t\tpoc_idle_committed;\n+#endif\n"
 CURRENT_ADDITIONS = "+#ifdef CONFIG_SCHED_POC_SELECTOR\n+\tunsigned int\t\tpoc_idle_committed;\n+\tu64\t\t\tpoc_busy_bit;\t/* lazy commit: pre-shifted busy bit (0 = idle), lazy mode */\n+#endif\n"
+# POC v3.1.0 (2026-12-24, Linux 7.3.10 testing; no 7.2 variant upstream)
+# adds rq::poc_load next to the reviewed v3.0.x fields. Preserve all three.
+V310_ADDITIONS = "+#ifdef CONFIG_SCHED_POC_SELECTOR\n+\tunsigned int\t\tpoc_idle_committed;\n+\tu64\t\t\tpoc_busy_bit;\t/* lazy commit: pre-shifted busy bit (0 = idle), lazy mode */\n+\tu8\t\t\tpoc_load;\n+#endif\n"
 FIELD_BLOCK = LEGACY_ADDITIONS
 SCHED_ANCHOR_RE = re.compile(r"(?m)^(#ifdef CONFIG_SMP\n\tunsigned int\t\tttwu_pending;\n#endif\n\tu64\t\t\tnr_switches;\n)")
 NATIVE_SCHED_ANCHOR_RE = re.compile(r"(?m)^(#ifdef CONFIG_NO_HZ_COMMON\n(?:.*\n)*?\tcall_single_data_t\tnohz_csd;\n#endif /\* CONFIG_NO_HZ_COMMON \*/\n\n)(#ifdef CONFIG_UCLAMP_TASK\n)")
@@ -91,6 +94,7 @@ V300_SUPPORTED_SUBJECTS = (
     V300_REQUIRED[0],
     "Subject: [PATCH] 7.2-rc1-poc-selector-v3.0.1",
     "Subject: [PATCH] 7.2-rc1-poc-selector-v3.0.2",
+    "Subject: [PATCH] 7.3.10-poc-selector-v3.1.0",
 )
 
 # POC v3.0.2 moves the sleep observer from rq-aware to task-only, while
@@ -249,7 +253,14 @@ def adapt_native_72_v300_wakeup_overlap(text, fair_source):
         + V300_WAKEE_WAITS_ADDITIONS
         + patch_context(V300_WAKEUP_SUFFIX)
     ).removesuffix("\n")
-    if body != expected:
+    v310_expected = (
+        " \t    donor->sched_class != &fair_sched_class)\n"
+        " \t\treturn;\n"
+        " \n"
+        + V300_WAKEE_WAITS_ADDITIONS
+        + patch_context(V300_WAKEUP_SUFFIX)
+    ).removesuffix("\n")
+    if body not in (expected, expected + "\n", v310_expected, v310_expected + "\n"):
         raise PortError("native 7.2 POC 3.0.0 wakee-waits hunk changed upstream")
 
     anchor = V300_BORE_WAKEUP_PREFIX + V300_WAKEUP_SUFFIX
@@ -268,7 +279,7 @@ def adapt_native_72_v300_wakeup_overlap(text, fair_source):
         f"{match.group('context')}"
         + patch_context(V300_BORE_WAKEUP_PREFIX)
         + V300_WAKEE_WAITS_ADDITIONS
-        + patch_context(V300_WAKEUP_SUFFIX).removesuffix("\n")
+        + patch_context(V300_WAKEUP_SUFFIX)
     )
     return text[:hunk] + replacement + text[hunk_end:]
 
@@ -304,7 +315,7 @@ def validate_v300_shape(text):
     if len(subjects) != 1:
         missing.append("unique reviewed native POC 3.0.x subject")
     else:
-        expected_sleep = V302_SLEEP_MARKER if subjects[0].endswith("v3.0.2") else V300_SLEEP_MARKER
+        expected_sleep = V302_SLEEP_MARKER if subjects[0].endswith(("v3.0.2", "v3.1.0")) else V300_SLEEP_MARKER
         unexpected_sleep = V300_SLEEP_MARKER if expected_sleep == V302_SLEEP_MARKER else V302_SLEEP_MARKER
         if text.count(expected_sleep) != 1 or unexpected_sleep in text:
             missing.append("revision-specific POC sync sleep hook")
@@ -361,7 +372,7 @@ def adapt_idle_sibling_hunk(text,fair_source=None):
 
 def sched_hunk(sched_header,field_block=FIELD_BLOCK):
     if "poc_idle_committed" in sched_header: raise PortError("kernel/sched/sched.h already contains poc_idle_committed")
-    if field_block == CURRENT_ADDITIONS:
+    if field_block in (CURRENT_ADDITIONS, V310_ADDITIONS):
         matches=list(NATIVE_SCHED_ANCHOR_RE.finditer(sched_header))
         if len(matches)!=1: raise PortError(f"expected one Valve 7.2 NO_HZ/UCLAMP anchor, found {len(matches)}")
         m=matches[0]; line=sched_header.count("\n",0,m.start())+1
@@ -393,7 +404,7 @@ def reviewed_sched_field_hunk(text,s,e):
         he=text.find("\n",h,e)
         if he<0: raise PortError("rq::poc_idle_committed hunk is malformed")
         hend=next_hunk_end(text,h,e); body=text[he+1:hend]
-        if LEGACY_ADDITIONS in body or CURRENT_ADDITIONS in body:
+        if LEGACY_ADDITIONS in body or CURRENT_ADDITIONS in body or V310_ADDITIONS in body:
             if body.count("poc_idle_committed")!=1 or not (TTWU_CONTEXT_RE.search(body) or is_native_72_sched_context(body)): raise PortError("rq::poc_idle_committed hunk changed upstream")
             if candidate is not None: raise PortError("multiple rq::poc_idle_committed hunks found upstream")
             candidate=(h,hend,body)
@@ -440,15 +451,154 @@ def reviewed_v302_valve_context(text):
     return valve
 
 
+def adapt_v310_valve_contexts(text):
+    """Rebase the two reviewed v3.1.0 hunks whose context differs on Valve 7.2.
+
+    reweight_entity() counts nr_queued (not h_nr_queued) and
+    build_sched_domains() attaches sd->shared unconditionally under
+    SD_SHARE_LLC. Only context lines change; every upstream addition is
+    preserved byte for byte. Fail closed if either shape drifts.
+    """
+    if "Subject: [PATCH] 7.3.10-poc-selector-v3.1.0" not in text:
+        return text
+    fair_old = (
+        " \t\tif (!curr)\n"
+        " \t\t\t__enqueue_entity(cfs_rq, se);\n"
+        " \t\tcfs_rq->h_nr_queued++;\n"
+        "+\t\tpoc_load_changed(rq_of(cfs_rq));\n"
+    )
+    fair_new = fair_old.replace("h_nr_queued", "nr_queued")
+    topo_old = (
+        "@@ -3176,6 +3176,9 @@ build_sched_domains(const struct cpumask *cpu_map, struct sched_domain_attr *att\n"
+        " \t\t\t */\n"
+        " \t\t\tif (!sd->shared)\n"
+        " \t\t\t\tinit_sched_domain_shared(&d, sd, SD_SHARE_LLC);\n"
+        "+#ifdef CONFIG_SCHED_POC_SELECTOR\n"
+        "+\t\t\tpoc_sd_shared_init(sd, cpumask_first(sched_domain_span(sd)));\n"
+        "+#endif\n"
+        " \n"
+        " \t\t\t/*\n"
+    )
+    topo_new = (
+        "@@ -3175,5 +3175,8 @@ build_sched_domains(const struct cpumask *cpu_map, struct sched_domain_attr *att\n"
+        " \t\tif (sd->flags & SD_SHARE_LLC) {\n"
+        " \t\t\tinit_sched_domain_shared(&d, sd, SD_SHARE_LLC);\n"
+        "+#ifdef CONFIG_SCHED_POC_SELECTOR\n"
+        "+\t\t\tpoc_sd_shared_init(sd, cpumask_first(sched_domain_span(sd)));\n"
+        "+#endif\n"
+        " \n"
+        " \t\t\t/*\n"
+    )
+    enqueue_old = (
+        "@@ -8258,6 +8288,7 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)\n"
+        " \t\tplace_entity(cfs_rq, se, flags | ENQUEUE_QUEUED);\n"
+        " \t\t__enqueue_entity(cfs_rq, se);\n"
+        " \t}\n"
+        "+\tpoc_load_changed(rq);\n"
+        " \n"
+        " \tif (!rq_h_nr_queued && rq->cfs.h_nr_queued)\n"
+        " \t\tdl_server_start(&rq->fair_server);\n"
+    )
+    # Valve 7.2 enqueue_task_fair() ends its entity loops before the same
+    # dl_server check; keep the poc_load_changed(rq) call at that point.
+    enqueue_new = (
+        "@@ -8233,5 +8233,6 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)\n"
+        " \t}\n"
+        "+\tpoc_load_changed(rq);\n"
+        " \n"
+        " \tif (!rq_h_nr_queued && rq->cfs.h_nr_queued)\n"
+        " \t\tdl_server_start(&rq->fair_server);\n"
+        " \n"
+    )
+    dequeue_old = (
+        "@@ -8379,6 +8410,7 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)\n"
+        " \t}\n"
+        " \tif (se != cfs_rq->curr)\n"
+        " \t\t__dequeue_entity(cfs_rq, se);\n"
+        "+\tpoc_load_changed(rq);\n"
+        " \n"
+        " \tsub_nr_running(rq, 1);\n"
+        " \n"
+    )
+    # Valve 7.2 __dequeue_task() ends its entity loops before
+    # sub_nr_running(rq, h_nr_queued); keep the call at that point.
+    dequeue_new = (
+        "@@ -8353,5 +8353,6 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)\n"
+        " \t}\n"
+        "+\tpoc_load_changed(rq);\n"
+        " \n"
+        " \tsub_nr_running(rq, h_nr_queued);\n"
+        " \n"
+        " \t/* balance early to pull high priority tasks */\n"
+    )
+    include_old = (
+        "@@ -8407,6 +8439,10 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)\n"
+        " \treturn true;\n"
+    )
+    # Valve 7.2 __dequeue_task() still returns 1, not true.
+    include_new = include_old.replace("return true;", "return 1;")
+    curr_old = (
+        "@@ -10136,6 +10267,10 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f\n"
+        " \tstruct sched_entity *nse, *se = &donor->se, *pse = &p->se;\n"
+        " \tstruct cfs_rq *cfs_rq = &rq->cfs;\n"
+    )
+    # Valve 7.2 wakeup_preempt_fair() uses task_cfs_rq(donor).
+    curr_new = curr_old.replace("= &rq->cfs;", "= task_cfs_rq(donor);")
+    outweighs_old = (
+        "@@ -10270,6 +10409,12 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f\n"
+        " \tif (preempt_action == PREEMPT_WAKEUP_SHORT)\n"
+        " \t\tset_short_buddy(cfs_rq, pse);\n"
+        " \n"
+        "+#ifdef CONFIG_SCHED_POC_SELECTOR\n"
+        "+\tif (poc_outweighs(poc_task_weight(p), poc_task_weight(donor))) {\n"
+        "+\t\tresched_curr(rq);\n"
+        "+\t\treturn;\n"
+        "+\t}\n"
+        "+#endif\n"
+        " \tresched_curr_lazy(rq);\n"
+        " }\n"
+    )
+    # Valve 7.2 reaches resched_curr_lazy() via the preempt: label after
+    # cancel_protect_slice()/clear_buddies(); keep the outweighs check there.
+    outweighs_new = (
+        "@@ -10264,8 +10264,14 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_flags)\n"
+        " preempt:\n"
+        " \tif (preempt_action == PREEMPT_WAKEUP_SHORT) {\n"
+        " \t\tcancel_protect_slice(se);\n"
+        " \t\tclear_buddies(cfs_rq, se);\n"
+        " \t}\n"
+        " \n"
+        "+#ifdef CONFIG_SCHED_POC_SELECTOR\n"
+        "+\tif (poc_outweighs(poc_task_weight(p), poc_task_weight(donor))) {\n"
+        "+\t\tresched_curr(rq);\n"
+        "+\t\treturn;\n"
+        "+\t}\n"
+        "+#endif\n"
+        " \tresched_curr_lazy(rq);\n"
+        " }\n"
+    )
+    for old, new, name in ((fair_old, fair_new, "reweight_entity"),
+                           (topo_old, topo_new, "build_sched_domains"),
+                           (enqueue_old, enqueue_new, "enqueue_task_fair"),
+                           (dequeue_old, dequeue_new, "__dequeue_task"),
+                           (include_old, include_new, "poc_sync include"),
+                           (curr_old, curr_new, "wakeup curr"),
+                           (outweighs_old, outweighs_new, "poc_outweighs")):
+        if text.count(old) != 1:
+            raise PortError(f"POC v3.1.0 {name} hunk changed upstream")
+        text = text.replace(old, new, 1)
+    return text
+
+
 def adapt_patch(text, fair_source=None, sched_header=None, include_source=None):
-    text = reviewed_v302_valve_context(text)
+    text = adapt_v310_valve_contexts(reviewed_v302_valve_context(text))
     s,e=section_bounds(text,SECTION_HEADER,"kernel/sched/sched.h"); h,n,body=reviewed_sched_field_hunk(text,s,e)
-    field=CURRENT_ADDITIONS if CURRENT_ADDITIONS in body else LEGACY_ADDITIONS
+    field=V310_ADDITIONS if V310_ADDITIONS in body else CURRENT_ADDITIONS if CURRENT_ADDITIONS in body else LEGACY_ADDITIONS
 
     # Preserve the locked native 7.2 POC revision. The 3.0.0 overlap is the
     # wakeup class guard; older reviewed layouts overlap the poc_sync type
     # insertion and DEQUEUE_SLEEP hook. Rebase only those exact hunks.
-    if field == CURRENT_ADDITIONS and is_native_72_sched_context(body):
+    if field in (CURRENT_ADDITIONS, V310_ADDITIONS) and is_native_72_sched_context(body):
         if any(subject in text for subject in V300_SUPPORTED_SUBJECTS):
             validate_v300_shape(text)
             if sched_header is None and fair_source is None and include_source is None:
