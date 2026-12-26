@@ -382,6 +382,50 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
                 with self.assertRaises(module.PortError):
                     module.adapt_patch(corrupted)
 
+    def test_v310_accepts_poc_load_and_bore_wakeup_context(self) -> None:
+        # Upstream 3.1.0 (Linux 7.3.10 testing, no 7.2 variant) adds
+        # rq::poc_load and already carries the BORE donor wakeup context.
+        subject = "Subject: [PATCH] 7.3.10-poc-selector-v3.1.0\n"
+        fair = (
+            module.FAIR_SECTION_HEADER
+            + "--- a/kernel/sched/fair.c\n+++ b/kernel/sched/fair.c\n"
+            + "@@ -10144,6 +10279,10 @@ static void wakeup_preempt_fair\n"
+            + " \t    donor->sched_class != &fair_sched_class)\n"
+            + " \t\treturn;\n"
+            + " \n"
+            + module.V300_WAKEE_WAITS_ADDITIONS
+            + module.patch_context(module.V300_WAKEUP_SUFFIX)
+        )
+        sched = (
+            module.SECTION_HEADER
+            + "--- a/kernel/sched/sched.h\n+++ b/kernel/sched/sched.h\n"
+            + "@@ -1211,6 +1211,12 @@ struct rq {\n"
+            + " \tcall_single_data_t\tnohz_csd;\n"
+            + " #endif /* CONFIG_NO_HZ_COMMON */\n"
+            + " \n"
+            + module.V310_ADDITIONS
+            + "+\n"
+            + " #ifdef CONFIG_UCLAMP_TASK\n"
+            + " \tstruct uclamp_rq\tuclamp[UCLAMP_CNT];\n"
+        )
+        markers = tuple(
+            module.V302_SLEEP_MARKER if marker == module.V300_SLEEP_MARKER else marker
+            for marker in module.V300_REQUIRED[1:]
+        )
+        patch = subject + fair + sched + "diff --git a/kernel/sched/core.c b/kernel/sched/core.c\n" + "\n".join(markers) + "\n"
+        self.assertEqual(module.adapt_patch(patch), patch)
+        bore_source = module.V300_BORE_WAKEUP_PREFIX + module.V300_WAKEUP_SUFFIX
+        adapted = module.adapt_patch(patch, fair_source=bore_source)
+        self.assertIn(module.patch_context(module.V300_BORE_WAKEUP_PREFIX), adapted)
+        self.assertIn("poc_load", adapted)
+        for corrupted in (
+            patch.replace("v3.1.0", "v3.1.1", 1),
+            patch.replace("+\tu8\t\t\tpoc_load;", "+\tu16\t\t\tpoc_load;", 1),
+        ):
+            with self.subTest(corrupted=corrupted[:85]):
+                with self.assertRaises(module.PortError):
+                    module.adapt_patch(corrupted)
+
 
 class PocV302ContextTests(unittest.TestCase):
     def test_new_context_requires_exact_source_and_preserves_edits(self):

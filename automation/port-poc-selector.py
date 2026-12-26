@@ -18,6 +18,9 @@ SECTION_HEADER = "diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h\n"
 FAIR_SECTION_HEADER = "diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c\n"
 LEGACY_ADDITIONS = "+#ifdef CONFIG_SCHED_POC_SELECTOR\n+\tunsigned int\t\tpoc_idle_committed;\n+#endif\n"
 CURRENT_ADDITIONS = "+#ifdef CONFIG_SCHED_POC_SELECTOR\n+\tunsigned int\t\tpoc_idle_committed;\n+\tu64\t\t\tpoc_busy_bit;\t/* lazy commit: pre-shifted busy bit (0 = idle), lazy mode */\n+#endif\n"
+# POC v3.1.0 (2026-12-24, Linux 7.3.10 testing; no 7.2 variant upstream)
+# adds rq::poc_load next to the reviewed v3.0.x fields. Preserve all three.
+V310_ADDITIONS = "+#ifdef CONFIG_SCHED_POC_SELECTOR\n+\tunsigned int\t\tpoc_idle_committed;\n+\tu64\t\t\tpoc_busy_bit;\t/* lazy commit: pre-shifted busy bit (0 = idle), lazy mode */\n+\tu8\t\t\tpoc_load;\n+#endif\n"
 FIELD_BLOCK = LEGACY_ADDITIONS
 SCHED_ANCHOR_RE = re.compile(r"(?m)^(#ifdef CONFIG_SMP\n\tunsigned int\t\tttwu_pending;\n#endif\n\tu64\t\t\tnr_switches;\n)")
 NATIVE_SCHED_ANCHOR_RE = re.compile(r"(?m)^(#ifdef CONFIG_NO_HZ_COMMON\n(?:.*\n)*?\tcall_single_data_t\tnohz_csd;\n#endif /\* CONFIG_NO_HZ_COMMON \*/\n\n)(#ifdef CONFIG_UCLAMP_TASK\n)")
@@ -91,6 +94,7 @@ V300_SUPPORTED_SUBJECTS = (
     V300_REQUIRED[0],
     "Subject: [PATCH] 7.2-rc1-poc-selector-v3.0.1",
     "Subject: [PATCH] 7.2-rc1-poc-selector-v3.0.2",
+    "Subject: [PATCH] 7.3.10-poc-selector-v3.1.0",
 )
 
 # POC v3.0.2 moves the sleep observer from rq-aware to task-only, while
@@ -249,7 +253,14 @@ def adapt_native_72_v300_wakeup_overlap(text, fair_source):
         + V300_WAKEE_WAITS_ADDITIONS
         + patch_context(V300_WAKEUP_SUFFIX)
     ).removesuffix("\n")
-    if body != expected:
+    v310_expected = (
+        " \t    donor->sched_class != &fair_sched_class)\n"
+        " \t\treturn;\n"
+        " \n"
+        + V300_WAKEE_WAITS_ADDITIONS
+        + patch_context(V300_WAKEUP_SUFFIX)
+    ).removesuffix("\n")
+    if body not in (expected, v310_expected):
         raise PortError("native 7.2 POC 3.0.0 wakee-waits hunk changed upstream")
 
     anchor = V300_BORE_WAKEUP_PREFIX + V300_WAKEUP_SUFFIX
@@ -304,7 +315,7 @@ def validate_v300_shape(text):
     if len(subjects) != 1:
         missing.append("unique reviewed native POC 3.0.x subject")
     else:
-        expected_sleep = V302_SLEEP_MARKER if subjects[0].endswith("v3.0.2") else V300_SLEEP_MARKER
+        expected_sleep = V302_SLEEP_MARKER if subjects[0].endswith(("v3.0.2", "v3.1.0")) else V300_SLEEP_MARKER
         unexpected_sleep = V300_SLEEP_MARKER if expected_sleep == V302_SLEEP_MARKER else V302_SLEEP_MARKER
         if text.count(expected_sleep) != 1 or unexpected_sleep in text:
             missing.append("revision-specific POC sync sleep hook")
@@ -361,7 +372,7 @@ def adapt_idle_sibling_hunk(text,fair_source=None):
 
 def sched_hunk(sched_header,field_block=FIELD_BLOCK):
     if "poc_idle_committed" in sched_header: raise PortError("kernel/sched/sched.h already contains poc_idle_committed")
-    if field_block == CURRENT_ADDITIONS:
+    if field_block in (CURRENT_ADDITIONS, V310_ADDITIONS):
         matches=list(NATIVE_SCHED_ANCHOR_RE.finditer(sched_header))
         if len(matches)!=1: raise PortError(f"expected one Valve 7.2 NO_HZ/UCLAMP anchor, found {len(matches)}")
         m=matches[0]; line=sched_header.count("\n",0,m.start())+1
@@ -393,7 +404,7 @@ def reviewed_sched_field_hunk(text,s,e):
         he=text.find("\n",h,e)
         if he<0: raise PortError("rq::poc_idle_committed hunk is malformed")
         hend=next_hunk_end(text,h,e); body=text[he+1:hend]
-        if LEGACY_ADDITIONS in body or CURRENT_ADDITIONS in body:
+        if LEGACY_ADDITIONS in body or CURRENT_ADDITIONS in body or V310_ADDITIONS in body:
             if body.count("poc_idle_committed")!=1 or not (TTWU_CONTEXT_RE.search(body) or is_native_72_sched_context(body)): raise PortError("rq::poc_idle_committed hunk changed upstream")
             if candidate is not None: raise PortError("multiple rq::poc_idle_committed hunks found upstream")
             candidate=(h,hend,body)
@@ -443,12 +454,12 @@ def reviewed_v302_valve_context(text):
 def adapt_patch(text, fair_source=None, sched_header=None, include_source=None):
     text = reviewed_v302_valve_context(text)
     s,e=section_bounds(text,SECTION_HEADER,"kernel/sched/sched.h"); h,n,body=reviewed_sched_field_hunk(text,s,e)
-    field=CURRENT_ADDITIONS if CURRENT_ADDITIONS in body else LEGACY_ADDITIONS
+    field=V310_ADDITIONS if V310_ADDITIONS in body else CURRENT_ADDITIONS if CURRENT_ADDITIONS in body else LEGACY_ADDITIONS
 
     # Preserve the locked native 7.2 POC revision. The 3.0.0 overlap is the
     # wakeup class guard; older reviewed layouts overlap the poc_sync type
     # insertion and DEQUEUE_SLEEP hook. Rebase only those exact hunks.
-    if field == CURRENT_ADDITIONS and is_native_72_sched_context(body):
+    if field in (CURRENT_ADDITIONS, V310_ADDITIONS) and is_native_72_sched_context(body):
         if any(subject in text for subject in V300_SUPPORTED_SUBJECTS):
             validate_v300_shape(text)
             if sched_header is None and fair_source is None and include_source is None:
