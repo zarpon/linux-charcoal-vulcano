@@ -382,9 +382,11 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
                 with self.assertRaises(module.PortError):
                     module.adapt_patch(corrupted)
 
+
     def test_v310_accepts_poc_load_and_bore_wakeup_context(self) -> None:
         # Upstream 3.1.0 (Linux 7.3.10 testing, no 7.2 variant) adds
-        # rq::poc_load and already carries the BORE donor wakeup context.
+        # rq::poc_load, carries the BORE donor wakeup context, and its
+        # reweight/topology hunks need reviewed Valve 7.2 context.
         subject = "Subject: [PATCH] 7.3.10-poc-selector-v3.1.0\n"
         fair = (
             module.FAIR_SECTION_HEADER
@@ -395,6 +397,57 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
             + " \n"
             + module.V300_WAKEE_WAITS_ADDITIONS
             + module.patch_context(module.V300_WAKEUP_SUFFIX)
+        )
+        contexts = (
+            "@@ -4959,6 +4988,7 @@ static void reweight_eevdf\n"
+            " \t\tif (!curr)\n"
+            " \t\t\t__enqueue_entity(cfs_rq, se);\n"
+            " \t\tcfs_rq->h_nr_queued++;\n"
+            "+\t\tpoc_load_changed(rq_of(cfs_rq));\n"
+            " \t}\n"
+            "@@ -8258,6 +8288,7 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)\n"
+            " \t\tplace_entity(cfs_rq, se, flags | ENQUEUE_QUEUED);\n"
+            " \t\t__enqueue_entity(cfs_rq, se);\n"
+            " \t}\n"
+            "+\tpoc_load_changed(rq);\n"
+            " \n"
+            " \tif (!rq_h_nr_queued && rq->cfs.h_nr_queued)\n"
+            " \t\tdl_server_start(&rq->fair_server);\n"
+            "@@ -8379,6 +8410,7 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)\n"
+            " \t}\n"
+            " \tif (se != cfs_rq->curr)\n"
+            " \t\t__dequeue_entity(cfs_rq, se);\n"
+            "+\tpoc_load_changed(rq);\n"
+            " \n"
+            " \tsub_nr_running(rq, 1);\n"
+            " \n"
+            "@@ -8407,6 +8439,10 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)\n"
+            " \treturn true;\n"
+            "@@ -10136,6 +10267,10 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f\n"
+            " \tstruct sched_entity *nse, *se = &donor->se, *pse = &p->se;\n"
+            " \tstruct cfs_rq *cfs_rq = &rq->cfs;\n"
+            "@@ -10270,6 +10409,12 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f\n"
+            " \tif (preempt_action == PREEMPT_WAKEUP_SHORT)\n"
+            " \t\tset_short_buddy(cfs_rq, pse);\n"
+            " \n"
+            "+#ifdef CONFIG_SCHED_POC_SELECTOR\n"
+            "+\tif (poc_outweighs(poc_task_weight(p), poc_task_weight(donor))) {\n"
+            "+\t\tresched_curr(rq);\n"
+            "+\t\treturn;\n"
+            "+\t}\n"
+            "+#endif\n"
+            " \tresched_curr_lazy(rq);\n"
+            " }\n"
+            "diff --git a/kernel/sched/topology.c b/kernel/sched/topology.c\n"
+            "@@ -3176,6 +3176,9 @@ build_sched_domains(const struct cpumask *cpu_map, struct sched_domain_attr *att\n"
+            " \t\t\t */\n"
+            " \t\t\tif (!sd->shared)\n"
+            " \t\t\t\tinit_sched_domain_shared(&d, sd, SD_SHARE_LLC);\n"
+            "+#ifdef CONFIG_SCHED_POC_SELECTOR\n"
+            "+\t\t\tpoc_sd_shared_init(sd, cpumask_first(sched_domain_span(sd)));\n"
+            "+#endif\n"
+            " \n"
+            " \t\t\t/*\n"
         )
         sched = (
             module.SECTION_HEADER
@@ -412,8 +465,10 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
             module.V302_SLEEP_MARKER if marker == module.V300_SLEEP_MARKER else marker
             for marker in module.V300_REQUIRED[1:]
         )
-        patch = subject + fair + sched + "diff --git a/kernel/sched/core.c b/kernel/sched/core.c\n" + "\n".join(markers) + "\n"
-        self.assertEqual(module.adapt_patch(patch), patch)
+        patch = subject + fair + contexts + sched + "diff --git a/kernel/sched/core.c b/kernel/sched/core.c\n" + "\n".join(markers) + "\n"
+        adapted_validate = module.adapt_patch(patch)
+        self.assertIn("cfs_rq->nr_queued++;", adapted_validate)
+        self.assertIn("if (sd->flags & SD_SHARE_LLC) {", adapted_validate)
         bore_source = module.V300_BORE_WAKEUP_PREFIX + module.V300_WAKEUP_SUFFIX
         adapted = module.adapt_patch(patch, fair_source=bore_source)
         self.assertIn(module.patch_context(module.V300_BORE_WAKEUP_PREFIX), adapted)
