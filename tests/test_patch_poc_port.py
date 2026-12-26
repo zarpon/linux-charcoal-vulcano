@@ -438,6 +438,8 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
             "+#endif\n"
             " \tresched_curr_lazy(rq);\n"
             " }\n"
+            "+\treturn p->se.h_load.weight;\n"
+            "+\t\tweight += curr->h_load.weight;\n"
             "diff --git a/kernel/sched/topology.c b/kernel/sched/topology.c\n"
             "@@ -3176,6 +3176,9 @@ build_sched_domains(const struct cpumask *cpu_map, struct sched_domain_attr *att\n"
             " \t\t\t */\n"

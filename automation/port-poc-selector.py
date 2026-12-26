@@ -577,16 +577,24 @@ def adapt_v310_valve_contexts(text):
         " \tresched_curr_lazy(rq);\n"
         " }\n"
     )
+    # Linux 7.3 renamed sched_entity::load to h_load; Valve 7.2 keeps load.
+    hload_old = "+\treturn p->se.h_load.weight;\n"
+    hload_new = "+\treturn p->se.load.weight;\n"
     for old, new, name in ((fair_old, fair_new, "reweight_entity"),
                            (topo_old, topo_new, "build_sched_domains"),
                            (enqueue_old, enqueue_new, "enqueue_task_fair"),
                            (dequeue_old, dequeue_new, "__dequeue_task"),
                            (include_old, include_new, "poc_sync include"),
                            (curr_old, curr_new, "wakeup curr"),
-                           (outweighs_old, outweighs_new, "poc_outweighs")):
+                           (outweighs_old, outweighs_new, "poc_outweighs"),
+                           (hload_old, hload_new, "poc_task_weight h_load")):
         if text.count(old) != 1:
             raise PortError(f"POC v3.1.0 {name} hunk changed upstream")
         text = text.replace(old, new, 1)
+    if text.count("+\t\tweight += curr->h_load.weight;\n") != 1:
+        raise PortError("POC v3.1.0 poc_rq_weight h_load hunk changed upstream")
+    text = text.replace("+\t\tweight += curr->h_load.weight;\n",
+                        "+\t\tweight += curr->load.weight;\n", 1)
     return text
 
 
