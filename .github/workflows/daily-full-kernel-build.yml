@@ -18,8 +18,42 @@ jobs:
       - name: Trigger full master build and stable release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          BUILD_WORKFLOW: push.yml
+          BUILD_BRANCH: master
         run: |
           set -Eeuo pipefail
+
+          # Anti-duplication guard: the GitHub schedule often fires hours
+          # late, after an external/manual dispatch already built today.
+          # On scheduled runs only, skip dispatching when a build for the
+          # target branch is already running or already succeeded today
+          # (America/Sao_Paulo). Manual workflow_dispatch always runs.
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$BUILD_WORKFLOW/runs?per_page=50&branch=$BUILD_BRANCH" > /tmp/build-runs.json
+            if python3 - <<'PYEOF'
+          import json, sys
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          tz = ZoneInfo("America/Sao_Paulo")
+          today = datetime.now(tz).date()
+          runs = json.load(open("/tmp/build-runs.json")).get("workflow_runs", [])
+          for run in runs:
+              if run.get("event") == "pull_request":
+                  continue
+              created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")).astimezone(tz).date()
+              active = run.get("status") in ("queued", "in_progress", "waiting", "requested", "pending")
+              succeeded_today = created == today and run.get("conclusion") == "success"
+              if active or succeeded_today:
+                  print(f"Skip: build run {run.get('id')} status={run.get('status')} conclusion={run.get('conclusion')} created={run.get('created_at')}")
+                  sys.exit(0)
+          sys.exit(1)
+          PYEOF
+            then
+              echo "Build already running or succeeded today (America/Sao_Paulo); skipping duplicate dispatch."
+              exit 0
+            fi
+          fi
           gh workflow run push.yml \
             --repo "$GITHUB_REPOSITORY" \
             --ref master \
