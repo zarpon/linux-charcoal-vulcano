@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Refresh bundled controller drivers once per build and pin immutable commits.
 
-Use GitHub's latest published, non-prerelease release. xpad-noone currently
-has no releases, so only that repository may use its default-branch HEAD.
+Use GitHub's latest published, non-prerelease release for every driver.
 Local builds: python3 automation/resolve-controller-drivers.py --write
 """
 from __future__ import annotations
@@ -21,7 +20,6 @@ from pathlib import Path
 REPOSITORIES = {
     "xpadneo": "atar-axis/xpadneo",
     "xone": "dlundqvist/xone",
-    "xpad-noone": "forkymcforkface/xpad-noone",
 }
 
 
@@ -56,26 +54,11 @@ def github_json(path: str):
 def resolve_driver(name: str, request=github_json) -> dict:
     repository = REPOSITORIES[name]
     base = f"repos/{repository}"
-    try:
-        release = request(f"{base}/releases/latest")
-    except urllib.error.HTTPError as exc:
-        if name != "xpad-noone" or exc.code != 404:
-            raise
-        # Confirm an absent stable release, rather than masking an API failure.
-        releases = request(f"{base}/releases?per_page=100")
-        if not isinstance(releases, list) or any(
-            not item.get("draft") and not item.get("prerelease") for item in releases
-        ):
-            raise ResolutionError(f"{repository}: inconsistent latest-release response")
-        repo = request(base)
-        ref = repo["default_branch"]
-        mode = "default-branch-head-no-stable-release"
-        release = None
-    else:
-        if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
-            raise ResolutionError(f"{repository}: latest release is not a published stable release")
-        ref = release.get("tag_name", "")
-        mode = "latest-release"
+    release = request(f"{base}/releases/latest")
+    if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
+        raise ResolutionError(f"{repository}: latest release is not a published stable release")
+    ref = release.get("tag_name", "")
+    mode = "latest-release"
     if not isinstance(ref, str) or not ref or any(c.isspace() for c in ref):
         raise ResolutionError(f"{repository}: invalid release tag/default branch")
     commit = request(f"{base}/commits/{urllib.parse.quote(ref, safe='')}")
@@ -83,9 +66,8 @@ def resolve_driver(name: str, request=github_json) -> dict:
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ResolutionError(f"{repository}: invalid commit SHA")
     record = {"repository": repository, "mode": mode, "ref": ref, "commit": sha}
-    if release is not None:
-        record["release_url"] = release["html_url"]
-        record["published_at"] = release["published_at"]
+    record["release_url"] = release["html_url"]
+    record["published_at"] = release["published_at"]
     return record
 
 

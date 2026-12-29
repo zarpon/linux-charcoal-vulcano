@@ -92,7 +92,6 @@ source=(
   latest-amd-pstate-epp-boost-03-core.patch
   latest-amd-pstate-epp-boost-04-docs.patch
   ryzen_smu.diff
-  xpad-noone.diff
   latest-clear.patch
   latest-o3.patch
   latest-libbpf-uninitialized.patch
@@ -113,7 +112,6 @@ source=(
   latest-zen-02.patch
   "git+https://github.com/amkillam/ryzen_smu.git#commit=9f9569f889935f7c7294cc32c1467e5a4081701a"
   "git+https://github.com/dlundqvist/xone.git#commit=f2aa9fe01103d7600553b505b298ff0bd47ff280"
-  "git+https://github.com/forkymcforkface/xpad-noone.git#commit=a52e32cf182435d608e66bef9a6c89ebac891999"
   "git+https://github.com/atar-axis/xpadneo.git#commit=e8f103a77f777c2c54536dd947969cf228699c13"
   latest-nap.patch
   iommu-perfopt-consolidado-v3.patch
@@ -123,7 +121,7 @@ sha256sums=(
   'SKIP'
   'ecd8c76eb203493e67ba4052e7bc1fa46f51c91566f102172e7a18d7de2dd5eb'
   'c9482d23e18ab37911847918eadfbc022c606f8eddab07acd43ef4d4f339037f'
-  'c681bfb19ef1ae30a984d1bfcc1cb900f8f3c8809cadcd2fc0038cef64c44cd5'
+  '363408609efb9eb11c9f619dec56d8e148949e0181c88c494cdf66401b06e23e'
   'b831de1b98a2f77f636f4780e37ebfcb3a6829f94f5423eb04c4b26e64ac43b8'
   '6145462665bcc2a95e3413aa3a0ad1e940754673daf1d161a8b8e9097341f8a4'
   'ae521b7acee1c4fcd46cc7fb2d514782a3b74b475115ca4f5c59c804f3f0c3f6'
@@ -147,7 +145,6 @@ sha256sums=(
   '991cd0df7c2fabcef05e2009eb833b6087a6a3f5d1b11fc9d1f027192e131162'
   '6ff36ba97524ce21a8b8a9e127f37c8fe1016f6a2b10ca439d2705539630d096'
   '51ad35f817863e2222e74a093b5d10be77089d4a6e8749b2f44839f380ec0c7f'
-  'ff3bbe78d6f072d57f567878e870956242ee78ccddd258b1ec2e4729621138fe'
   '2c9843a51e8dd4b41f7620dcc4bf3677c7867d922073202c095324fb1443cfa5'
   '492aafbd940b18b817e4b7957805b9874f488cc1463fee588dd8dacd18c86677'
   'f573edc1cb722c34b18a62db5d04c7488d6250807e694a691382b487c48d4445'
@@ -166,7 +163,6 @@ sha256sums=(
   '5ef2f14326a5fab8980d1ebb6734ece576f930c173b4980eb026513aa3b1b9d0'
   'bc647f73ec860a0fe7d074c2377588816a616dc2a651b30d7b9cd168863a17c6'
   '5059762e54c8dbe4262d48eafb8d486a54244eec71da5d7b61fc0f5f1c5c2ea7'
-  'SKIP'
   'SKIP'
   'SKIP'
   'SKIP'
@@ -191,7 +187,8 @@ _validate_kernel_config() {
     'CONFIG_ZSWAP_COMPRESSOR_DEFAULT_ZSTD=y' \
     'CONFIG_ZSWAP_COMPRESSOR_DEFAULT="zstd"' \
     'CONFIG_ZSMALLOC=y' \
-    'CONFIG_CRYPTO_LZ4=y'; do
+    'CONFIG_CRYPTO_LZ4=y' \
+    'CONFIG_JOYSTICK_XPAD=m'; do
     if ! grep -qxF "$expected" .config; then
       echo "ERROR: kernel configuration requires $expected after olddefconfig" >&2
       return 1
@@ -310,8 +307,6 @@ prepare() {
   # Charcoal patches for DKMS modules
   cd ../ryzen_smu
   patch -Np1 < ../ryzen_smu.diff
-  cd ../xpad-noone
-  patch -Np1 < ../xpad-noone.diff
 
   echo "Prepared $pkgbase version $(<../$_srcname/version)"
 }
@@ -325,7 +320,6 @@ build() {
   # Charcoal: Build bundles DKMS modules
   _make_llvm M=../ryzen_smu modules
   _make_llvm M=../xone modules
-  _make_llvm M=../xpad-noone modules
   _make_llvm M=../xpadneo/hid-xpadneo/src VERSION=$_xpadneo_version modules
 }
 
@@ -351,7 +345,6 @@ _package() {
     WIREGUARD-MODULE
     ryzen_smu
     xone
-    xpad-noone
     xpadneo
     $_nepbase
   )
@@ -360,7 +353,6 @@ _package() {
     wireguard-arch
     ryzen_smu
     xone
-    xpad-noone
     xpadneo
     $_nepbase
   )
@@ -419,7 +411,6 @@ _package() {
   # Charcoal: Install bundles DKMS modules
   ZSTD_CLEVEL=19 _make_llvm M=../ryzen_smu INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 DEPMOD=/doesnt/exist modules_install
   ZSTD_CLEVEL=19 _make_llvm M=../xone INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 DEPMOD=/doesnt/exist modules_install
-  ZSTD_CLEVEL=19 _make_llvm M=../xpad-noone INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 DEPMOD=/doesnt/exist modules_install
   ZSTD_CLEVEL=19 _make_llvm M=../xpadneo/hid-xpadneo/src INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 DEPMOD=/doesnt/exist modules_install
   cd ../xpadneo/hid-xpadneo
   install -D -m 0644 -t "$pkgdir/etc/modprobe.d" etc-modprobe.d/xpadneo.conf

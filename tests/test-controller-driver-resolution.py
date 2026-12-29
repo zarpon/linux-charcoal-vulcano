@@ -29,24 +29,10 @@ class DriverResolutionTests(unittest.TestCase):
         self.assertEqual(record["commit"], SHA)
         self.assertEqual(calls[-1], "repos/atar-axis/xpadneo/commits/v1.2.3")
 
-    def test_xpad_noone_prefers_release_when_available(self):
-        record = drivers.resolve_driver("xpad-noone", lambda p: release() if p.endswith("latest") else {"sha": SHA})
-        self.assertEqual(record["mode"], "latest-release")
-
-    def test_only_noone_can_use_default_branch_without_releases(self):
+    def test_missing_release_is_rejected_for_all_drivers(self):
         def request(path):
-            if path.endswith("latest"):
-                raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
-            if "releases?" in path:
-                return []
-            if path.endswith("xpad-noone"):
-                return {"default_branch": "main"}
-            self.assertTrue(path.endswith("commits/main"))
-            return {"sha": SHA}
-        record = drivers.resolve_driver("xpad-noone", request)
-        self.assertEqual(record["ref"], "main")
-        self.assertEqual(record["mode"], "default-branch-head-no-stable-release")
-        for name in ("xpadneo", "xone"):
+            raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
+        for name in drivers.REPOSITORIES:
             with self.assertRaises(urllib.error.HTTPError):
                 drivers.resolve_driver(name, request)
 
@@ -55,7 +41,7 @@ class DriverResolutionTests(unittest.TestCase):
             def request(path):
                 raise urllib.error.HTTPError(path, code, "Unavailable", {}, None)
             with self.assertRaises(urllib.error.HTTPError):
-                drivers.resolve_driver("xpad-noone", request)
+                drivers.resolve_driver("xone", request)
 
     def test_prerelease_and_draft_are_rejected(self):
         for flag in ("prerelease", "draft"):
