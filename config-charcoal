@@ -84,8 +84,11 @@ CONFIG_SCHED_BORE=y
 # Enable only the existing evdev RCU and P-State dependency patches.
 CONFIG_ZEN_INTERACTIVE=y
 
-# Disable in favour of xpad-noone
-CONFIG_JOYSTICK_XPAD=n
+# Mainline xpad (xpad-noone was discontinued upstream once xone stopped
+# blacklisting xpad; keep force feedback and LEDs like xpad-noone did)
+CONFIG_JOYSTICK_XPAD=m
+CONFIG_JOYSTICK_XPAD_FF=y
+CONFIG_JOYSTICK_XPAD_LEDS=y
 CONFIG_JOYSTICK_XBOX_GIP=n
 CONFIG_MT76x2U=n
 
