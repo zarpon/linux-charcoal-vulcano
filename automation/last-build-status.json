@@ -1,5 +1,5 @@
 {
-  "conclusion": "",
+  "conclusion": "success",
   "created_at": "2026-12-31T03:05:46Z",
   "event": "workflow_dispatch",
   "head_branch": "master",
@@ -8,7 +8,7 @@
   "run_attempt": 1,
   "run_id": 52891217764,
   "run_number": 1146,
-  "status": "in_progress",
-  "updated_at": "2026-12-31T03:05:51Z",
+  "status": "completed",
+  "updated_at": "2026-12-31T03:45:36Z",
   "workflow": "Build latest SteamOS Charcoal kernel"
 }
